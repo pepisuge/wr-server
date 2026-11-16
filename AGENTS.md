@@ -32,7 +32,7 @@ Private WarRock server in plain Node.js (CommonJS). Entry points: `node/auth-ser
 - Add a line under `## Unreleased` in `CHANGELOG.md` with every PR worth telling operators (new `sql/` patch first). A release renames that section to `## vX.Y.Z (date)` and tags the merge commit `vX.Y.Z` (`gh release create vX.Y.Z --notes-from-tag` or the section as notes).
 
 ## Run
-MariaDB on 127.0.0.1:3306 with `masterserver` and `wres2` (upstream dumps + `sql/03`…`14`), then `cd node && node auth-server.js` and `node game-server.js`.
+MariaDB on 127.0.0.1:3306 with `masterserver` and `wres2` (upstream dumps + every `sql/*.sql` in numeric order), then `cd node && node auth-server.js` and `node game-server.js`.
 Or Docker: see `docker/` and the README. The upstream dumps `DROP` existing tables: never load them into a DB you care about.
 A real client needs `login.warrock.net` pointing at the server (hosts file).
 For protocol work start both servers with `LOG_LEVEL=debug` (every packet, UDP relay stats); the default log has no packet contents.
