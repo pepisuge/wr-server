@@ -972,11 +972,13 @@ function explodeVehicle(room, v, bySlot) {
 // Environment damage to a vehicle (ToXiiC WorldDamage, [2] != 1), reported by someone inside it: [4] vehicle id,
 // [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water: the client repeats that
 // packet every second while under water, and ToXiiC's flat 60% a packet blew a bike up in two seconds with the rider
-// still on it (live), so water is by vehicle (owner's design): ships ignore it, aircraft are destroyed at once, a
-// motorcycle throws its rider off and burns down in two ticks, everything else loses 5% a tick (~20 s).
+// still on it (live), so water is by vehicle (owner's design): ships ignore it; aircraft, tanks and trucks (hard to
+// get out of) are destroyed at once; motorcycles and cars throw the crew off and burn down in two ticks; anything else
+// (fixed guns) loses 5% a tick. Classes by catalog code: EC01 bike, ED01-ED05/ED09 cars, ED08 truck, EE/EF/EG/EI tanks.
 const WATER_PCT = 5;
 const BIKE_PCT = 66;
-const BIKE = 'EC01';
+const EJECTS = /^(EC01|ED0[1-5]|ED09)$/; // bike and cars (ED08, the truck, is not one)
+const INSTANT = /^(ED08|E[EFGI]\d\d)$/; // truck and tanks
 function damageVehicle(room, v, pct, bySlot, db) {
   const damage = Math.ceil((v.maxHealth * pct) / 100);
   v.health = Math.max(0, v.health - damage);
@@ -1006,7 +1008,7 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
   if (!v || v.health <= 0 || player.vehicle?.id !== v.id || !(per > 0)) return null;
   const sunk = per === 1;
   if (sunk && v.kind === 3) return null;
-  if (sunk && v.code === BIKE) {
+  if (sunk && EJECTS.test(v.code)) {
     if (v.burning) return null;
     v.burning = true;
     ejectCrew(room, v);
@@ -1017,7 +1019,7 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
     damageVehicle(room, v, BIKE_PCT, player.slot, db);
     return null;
   }
-  const pct = !sunk ? Math.trunc(Number(payload[5]) / per) : v.kind === 2 ? 100 : WATER_PCT;
+  const pct = !sunk ? Math.trunc(Number(payload[5]) / per) : v.kind === 2 || INSTANT.test(v.code) ? 100 : WATER_PCT;
   if (!(pct > 0)) return null;
   const damage = damageVehicle(room, v, pct, player.slot, db);
   if (v.health <= 0) return null;

@@ -7,16 +7,16 @@ const { HANDLERS, SUB } = require('../game/gamesubs');
 const rows = {
   item_weapons: [{ id: 1, code: 'DJ01', active: 1, name: 'RPG', is_weapon: 1, power: 1200, surface: '100,100,100', air: '60,50,35', ship: '80,20,20' }],
   item_extra: [],
-  vehicletypes: [{ code: 'ED01', health: 3500, spawninterval: 50, type: 1 }, { code: 'EC01', health: 2500, spawninterval: 5000, type: 1 }, { code: 'EK01', health: 3500, spawninterval: 50, type: 2 }, { code: 'EL01', health: 3500, spawninterval: 50, type: 3 }],
+  vehicletypes: [{ code: 'EB01', health: 3500, spawninterval: 50, type: 1 }, { code: 'EC01', health: 2500, spawninterval: 5000, type: 1 }, { code: 'EK01', health: 3500, spawninterval: 50, type: 2 }, { code: 'EL01', health: 3500, spawninterval: 50, type: 3 }],
   vehicleseats: [
-    { vehiclecode: 'ED01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
-    { vehiclecode: 'ED01', seatid: 1, mainweapon: 'FB01', secondweapon: '""', mainweaponclip: 30000, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
+    { vehiclecode: 'EB01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
+    { vehiclecode: 'EB01', seatid: 1, mainweapon: 'FB01', secondweapon: '""', mainweaponclip: 30000, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
     { vehiclecode: 'EC01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
     { vehiclecode: 'EK01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
     { vehiclecode: 'EL01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
   ],
   vehicleweapons: [{ code: 'FB01', damage: 650, hitbox: '55,17,8,10' }],
-  map_vehicles: [{ MapID: 7, VehicleMapID: 3, VehicleCode: 'ED01' }, { MapID: 7, VehicleMapID: 4, VehicleCode: 'EC01' }, { MapID: 7, VehicleMapID: 5, VehicleCode: 'EK01' }, { MapID: 7, VehicleMapID: 6, VehicleCode: 'EL01' }],
+  map_vehicles: [{ MapID: 7, VehicleMapID: 3, VehicleCode: 'EB01' }, { MapID: 7, VehicleMapID: 4, VehicleCode: 'EC01' }, { MapID: 7, VehicleMapID: 5, VehicleCode: 'EK01' }, { MapID: 7, VehicleMapID: 6, VehicleCode: 'EL01' }],
 };
 const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.includes(`FROM ${t}`))] || {}] };
 
@@ -39,7 +39,7 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   assert.deepStrictEqual(r.payload.slice(3, 6), [1, 0, 30000]);
 
   // gunner (seat 1, FB01) hits a player: 650 x personal 55% = 358
-  r = run(SUB.PLAYER_DAMAGE, b, pkt(0, 0, 'ED01'), ub);
+  r = run(SUB.PLAYER_DAMAGE, b, pkt(0, 0, 'EB01'), ub);
   assert.strictEqual(r.payload[12], 1000 - 358);
   // on foot, no DX01: a "vehicle/artillery" hit is refused
   assert.strictEqual(run(SUB.OBJECT_DAMAGE, a, pkt(0, 3, 'FB01'), ua), null);
@@ -86,6 +86,16 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   await new Promise((r) => setTimeout(r, 1100));
   assert.strictEqual(room.vehicles.get(4).health, 0, 'the bike burns down');
   assert.strictEqual(a.alive, true, 'the rider survives');
+
+  // a tank is destroyed at once, like aircraft (hard to get out of)
+  rows.vehicletypes.push({ code: 'EE01', health: 4500, spawninterval: 5000, type: 1 });
+  rows.vehicleseats.push({ vehiclecode: 'EE01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 });
+  rows.map_vehicles.push({ MapID: 7, VehicleMapID: 7, VehicleCode: 'EE01' });
+  await V.loadVehicles(db);
+  room.vehicles = V.createRoomVehicles(7);
+  board(b, 7, ub);
+  run(SUB.ENVIRONMENT_DAMAGE, b, sinkOf(7), ub);
+  assert.strictEqual(room.vehicles.get(7).health, 0, 'tanks explode in water');
 
   // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0
   Object.assign(a, { alive: true, health: 1000, vehicle: null, weapon: 0 });
