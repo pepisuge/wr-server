@@ -596,7 +596,10 @@ function bleed(room, db) {
     suicideDeath(p, u, db);
     broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SUICIDE, 0, 1, p.slot, 0, 0, dmg, 0, dmg, 0]);
   }
-  if (!changed) return;
+  if (changed) sendRoomHealth(room);
+}
+
+function sendRoomHealth(room) {
   const players = [...room.players.values()];
   const vehicles = [...(room.vehicles?.values() || [])].sort((a, b) => a.id - b.id);
   broadcastPacket(roomSockets(room), XOR.external, ROOM_HEALTH, [
@@ -717,9 +720,29 @@ function handleArtillery(room, player, payload, u) {
 // Ported from Handlers/Game/Ingame/Heal.cs. payload[2] target slot, [3] 1 = healing tower. Amount by the healer's
 // weapon: medic kits 300/450/600, HP kit 200, adrenaline tops up to 400 (else +100), tower 400. Same team only; the
 // reference's assist counter is not tracked here. Items are matched by code (their numeric ids differ between patches).
+// Drowning (live, client 22): with the breath bar empty the client sends one Heal (101) a second, always
+// [0,0,0,0,1,...] (own slot, no tower flag, payload[4] = 1), and applies no damage itself. Real heals never carry it
+// with a kit in hand. ponytail: a player holding a medic kit while drowning is read as a heal; 50 per tick is a guess.
+const DROWN_DAMAGE = 50;
+const isDrownTick = (player, payload) =>
+  Number(payload[4]) === 1 && Number(payload[2]) === player.slot && Number(payload[3]) !== 1 &&
+  !(HEAL_KIT[codeById(player.weapon)] || codeById(player.weapon) === 'DS01');
+function drown(room, player, u, db) {
+  player.health -= DROWN_DAMAGE;
+  if (player.health > 0) {
+    sendRoomHealth(room);
+    return null;
+  }
+  player.health = 0;
+  suicideDeath(player, u, db);
+  sendRoomHealth(room);
+  broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, player.slot, room.id, 2, SUB.SUICIDE, 0, 1, player.slot, 0, 0, DROWN_DAMAGE, 0, DROWN_DAMAGE, 0]);
+  return null;
+}
 const HEAL_KIT = { DQ01: 300, DQ02: 450, DQ03: 600, DS10: 200 };
-function handleHeal(room, player, payload) {
+function handleHeal(room, player, payload, u, db) {
   if (room.state !== 2 || !player.alive) return null;
+  if (isDrownTick(player, payload)) return drown(room, player, u, db);
   let target = [...room.players.values()].find((p) => p.slot === Number(payload[2]));
   if (!target || target.health >= 1000 || target.team !== player.team) return null;
   if (room.mode === FFA_MODE) target = player;
