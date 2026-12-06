@@ -970,13 +970,16 @@ function explodeVehicle(room, v, bySlot) {
 }
 
 // Environment damage to a vehicle (ToXiiC WorldDamage, [2] != 1), reported by someone inside it: [4] vehicle id,
-// [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water = 60%. At 0 the crew
+// [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water (repeated every second, 5% a tick). At 0 the crew
 // dies as a suicide (157) and the vehicle explodes.
+// The client repeats the sunk packet ([6] = 1) every second while the vehicle is under water; ToXiiC's 60% a packet
+// blew it up in two seconds (live), so it is 5% of max health a tick here (~20 s), the owner's choice.
+const WATER_PCT = 5;
 function vehicleEnvironmentDamage(room, player, payload, db) {
   const v = vehicleOf(room, payload[4]);
   const per = Number(payload[6]);
   if (!v || v.health <= 0 || player.vehicle?.id !== v.id || !(per > 0)) return null;
-  const pct = per === 1 ? 60 : Math.trunc(Number(payload[5]) / per);
+  const pct = per === 1 ? WATER_PCT : Math.trunc(Number(payload[5]) / per);
   const damage = Math.ceil((v.maxHealth * pct) / 100);
   if (!(damage > 0)) return null;
   v.health = Math.max(0, v.health - damage);

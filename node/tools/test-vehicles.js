@@ -59,9 +59,9 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   run(SUB.ENTER_VEHICLE, b, [0, 0, 3, 0, 0, 0, 0, 0, 0, 0], ub);
   const sink = [0, 0, 0, 0, 3, 0, 1, 0, 0];
   r = run(SUB.ENVIRONMENT_DAMAGE, b, sink, ub);
-  assert.strictEqual(r.payload[8], 3500 - 2100);
+  assert.strictEqual(r.payload[8], 3500 - 175, 'sunk: 5% of max health a tick');
   assert.strictEqual(run(SUB.ENVIRONMENT_DAMAGE, a, sink, ua), null, 'only someone inside reports it');
-  r = run(SUB.ENVIRONMENT_DAMAGE, b, sink, ub);
+  for (let i = 0; i < 19; i++) run(SUB.ENVIRONMENT_DAMAGE, b, sink, ub);
   assert.strictEqual(v.health, 0);
   assert.strictEqual(b.alive, false, 'crew dies with the sunk vehicle');
   // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0
