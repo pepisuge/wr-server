@@ -973,7 +973,7 @@ function explodeVehicle(room, v, bySlot) {
 // [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water: the client repeats that
 // packet every second while under water, and ToXiiC's flat 60% a packet blew a bike up in two seconds with the rider
 // still on it (live), so water is by vehicle (owner's design): ships ignore it; aircraft, tanks and trucks (hard to
-// get out of) are destroyed at once; motorcycles and cars throw the crew off and burn down in two ticks; anything else
+// get out of) are destroyed at once; motorcycles and cars burn down in two ticks and the crew survives the blast in two ticks; anything else
 // (fixed guns) loses 5% a tick. Classes by catalog code: EC01 bike, ED01-ED05/ED09 cars, ED08 truck, EE/EF/EG/EI tanks.
 const WATER_PCT = 5;
 const BIKE_PCT = 66;
@@ -991,13 +991,11 @@ function damageVehicle(room, v, pct, bySlot, db) {
   return damage;
 }
 
-// LeaveVehicle (202) pushed by the server; ammo kept is lost. ponytail: whether client 22 accepts a server-made 202 is
-// verified live only for the bike.
-function ejectCrew(room, v) {
+// Client 22 ignores a LeaveVehicle (202) made by the server (live: the rider kept driving); the explosion a second later
+// throws the rider out alive. So the seats are only freed here, so that the crew is not killed with the vehicle.
+function releaseCrew(room, v) {
   for (const p of V.occupants(room, v)) {
-    const seat = p.vehicle.seat;
-    broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.LEAVE_VEHICLE, 0, 0, v.id, seat, 0, 0, 0, 0, 0, 0]);
-    v.seats[seat].player = null;
+    v.seats[p.vehicle.seat].player = null;
     p.vehicle = null;
   }
 }
@@ -1011,7 +1009,7 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
   if (sunk && EJECTS.test(v.code)) {
     if (v.burning) return null;
     v.burning = true;
-    ejectCrew(room, v);
+    releaseCrew(room, v);
     const burn = setInterval(() => {
       if (v.health <= 0 || room.state !== 2 || room.vehicles?.get(v.id) !== v) return clearInterval(burn);
       damageVehicle(room, v, BIKE_PCT, player.slot, db);

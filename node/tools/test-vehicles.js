@@ -80,7 +80,7 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   assert.strictEqual(b.alive, false);
   board(a, 4, ua);
   run(SUB.ENVIRONMENT_DAMAGE, a, sinkOf(4), ua);
-  assert.strictEqual(a.vehicle, null, 'the rider is thrown off');
+  assert.strictEqual(a.vehicle, null, 'the seat is freed, the rider is not killed with the bike');
   assert.strictEqual(a.alive, true);
   assert.strictEqual(room.vehicles.get(4).health, 2500 - 1650);
   await new Promise((r) => setTimeout(r, 1100));
