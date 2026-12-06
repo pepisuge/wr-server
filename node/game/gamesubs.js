@@ -722,8 +722,8 @@ function handleArtillery(room, player, payload, u) {
 // reference's assist counter is not tracked here. Items are matched by code (their numeric ids differ between patches).
 // Drowning (live, client 22): with the breath bar empty the client sends one Heal (101) a second, always
 // [0,0,0,0,1,...] (own slot, no tower flag, payload[4] = 1), and applies no damage itself. Real heals never carry it
-// with a kit in hand. ponytail: a player holding a medic kit while drowning is read as a heal; 50 per tick is a guess.
-const DROWN_DAMAGE = 50;
+// with a kit in hand. ponytail: a player holding a medic kit while drowning is read as a heal; 250 per tick (25%) was picked by the owner.
+const DROWN_DAMAGE = 250;
 const isDrownTick = (player, payload) =>
   Number(payload[4]) === 1 && Number(payload[2]) === player.slot && Number(payload[3]) !== 1 &&
   !(HEAL_KIT[codeById(player.weapon)] || codeById(player.weapon) === 'DS01');

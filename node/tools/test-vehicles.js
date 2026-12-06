@@ -64,12 +64,12 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   r = run(SUB.ENVIRONMENT_DAMAGE, b, sink, ub);
   assert.strictEqual(v.health, 0);
   assert.strictEqual(b.alive, false, 'crew dies with the sunk vehicle');
-  // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 50 a tick, dead at 0
+  // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0
   Object.assign(a, { alive: true, health: 1000, vehicle: null, weapon: 0 });
   const breath = [0, 0, a.slot, 0, 1, 0, 0, 0, 0, 0];
   assert.strictEqual(run(SUB.HEAL, a, breath, ua), null);
-  assert.strictEqual(a.health, 950);
-  for (let i = 0; i < 19; i++) run(SUB.HEAL, a, breath, ua);
-  assert.strictEqual(a.alive, false, 'drowned after 20 ticks');
+  assert.strictEqual(a.health, 750);
+  for (let i = 0; i < 3; i++) run(SUB.HEAL, a, breath, ua);
+  assert.strictEqual(a.alive, false, 'drowned after 4 ticks');
   console.log('test-vehicles: ok');
 })();
