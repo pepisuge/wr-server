@@ -7,13 +7,16 @@ const { HANDLERS, SUB } = require('../game/gamesubs');
 const rows = {
   item_weapons: [{ id: 1, code: 'DJ01', active: 1, name: 'RPG', is_weapon: 1, power: 1200, surface: '100,100,100', air: '60,50,35', ship: '80,20,20' }],
   item_extra: [],
-  vehicletypes: [{ code: 'ED01', health: 3500, spawninterval: 50, type: 1 }],
+  vehicletypes: [{ code: 'ED01', health: 3500, spawninterval: 50, type: 1 }, { code: 'EC01', health: 2500, spawninterval: 5000, type: 1 }, { code: 'EK01', health: 3500, spawninterval: 50, type: 2 }, { code: 'EL01', health: 3500, spawninterval: 50, type: 3 }],
   vehicleseats: [
     { vehiclecode: 'ED01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
     { vehiclecode: 'ED01', seatid: 1, mainweapon: 'FB01', secondweapon: '""', mainweaponclip: 30000, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
+    { vehiclecode: 'EC01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
+    { vehiclecode: 'EK01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
+    { vehiclecode: 'EL01', seatid: 0, mainweapon: '""', secondweapon: '""', mainweaponclip: 0, mainweaponmagazine: 0, secondweaponclip: 0, secondweaponmagazine: 0 },
   ],
   vehicleweapons: [{ code: 'FB01', damage: 650, hitbox: '55,17,8,10' }],
-  map_vehicles: [{ MapID: 7, VehicleMapID: 3, VehicleCode: 'ED01' }],
+  map_vehicles: [{ MapID: 7, VehicleMapID: 3, VehicleCode: 'ED01' }, { MapID: 7, VehicleMapID: 4, VehicleCode: 'EC01' }, { MapID: 7, VehicleMapID: 5, VehicleCode: 'EK01' }, { MapID: 7, VehicleMapID: 6, VehicleCode: 'EL01' }],
 };
 const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.includes(`FROM ${t}`))] || {}] };
 
@@ -64,6 +67,26 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   for (let i = 0; i < 19; i++) run(SUB.ENVIRONMENT_DAMAGE, b, sink, ub);
   assert.strictEqual(v.health, 0);
   assert.strictEqual(b.alive, false, 'crew dies with the sunk vehicle');
+  // water by vehicle: ship ignores it, aircraft die at once, the bike throws the rider off and burns down in 2 ticks
+  const sinkOf = (id) => [0, 0, 0, 0, id, 0, 1, 0, 0];
+  const board = (p, id, u) => { Object.assign(p, { alive: true, health: 1000, vehicle: null }); run(SUB.ENTER_VEHICLE, p, [0, 0, id, 0, 0, 0, 0, 0, 0, 0], u); };
+  board(b, 6, ub);
+  assert.strictEqual(run(SUB.ENVIRONMENT_DAMAGE, b, sinkOf(6), ub), null);
+  assert.strictEqual(room.vehicles.get(6).health, 3500, 'ships are not hurt by water');
+  run(SUB.LEAVE_VEHICLE, b, [0, 0, 6, 0, 0, 0, 0, 0], ub);
+  board(b, 5, ub);
+  run(SUB.ENVIRONMENT_DAMAGE, b, sinkOf(5), ub);
+  assert.strictEqual(room.vehicles.get(5).health, 0, 'aircraft explode in water');
+  assert.strictEqual(b.alive, false);
+  board(a, 4, ua);
+  run(SUB.ENVIRONMENT_DAMAGE, a, sinkOf(4), ua);
+  assert.strictEqual(a.vehicle, null, 'the rider is thrown off');
+  assert.strictEqual(a.alive, true);
+  assert.strictEqual(room.vehicles.get(4).health, 2500 - 1650);
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.strictEqual(room.vehicles.get(4).health, 0, 'the bike burns down');
+  assert.strictEqual(a.alive, true, 'the rider survives');
+
   // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0
   Object.assign(a, { alive: true, health: 1000, vehicle: null, weapon: 0 });
   const breath = [0, 0, a.slot, 0, 1, 0, 0, 0, 0, 0];
@@ -72,4 +95,5 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   for (let i = 0; i < 3; i++) run(SUB.HEAL, a, breath, ua);
   assert.strictEqual(a.alive, false, 'drowned after 4 ticks');
   console.log('test-vehicles: ok');
+  process.exit(0); // respawn timers
 })();

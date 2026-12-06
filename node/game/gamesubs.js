@@ -970,30 +970,62 @@ function explodeVehicle(room, v, bySlot) {
 }
 
 // Environment damage to a vehicle (ToXiiC WorldDamage, [2] != 1), reported by someone inside it: [4] vehicle id,
-// [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water (repeated every second, 5% a tick). At 0 the crew
-// dies as a suicide (157) and the vehicle explodes.
-// The client repeats the sunk packet ([6] = 1) every second while the vehicle is under water; ToXiiC's 60% a packet
-// blew it up in two seconds (live), so it is 5% of max health a tick here (~20 s), the owner's choice.
+// [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water: the client repeats that
+// packet every second while under water, and ToXiiC's flat 60% a packet blew a bike up in two seconds with the rider
+// still on it (live), so water is by vehicle (owner's design): ships ignore it, aircraft are destroyed at once, a
+// motorcycle throws its rider off and burns down in two ticks, everything else loses 5% a tick (~20 s).
 const WATER_PCT = 5;
-function vehicleEnvironmentDamage(room, player, payload, db) {
-  const v = vehicleOf(room, payload[4]);
-  const per = Number(payload[6]);
-  if (!v || v.health <= 0 || player.vehicle?.id !== v.id || !(per > 0)) return null;
-  const pct = per === 1 ? WATER_PCT : Math.trunc(Number(payload[5]) / per);
+const BIKE_PCT = 66;
+const BIKE = 'EC01';
+function damageVehicle(room, v, pct, bySlot, db) {
   const damage = Math.ceil((v.maxHealth * pct) / 100);
-  if (!(damage > 0)) return null;
   v.health = Math.max(0, v.health - damage);
-  const out = padded(payload, 9);
-  out[5] = damage;
-  out[7] = damage;
-  out[8] = v.health;
-  if (v.health > 0) return { payload: out };
+  if (v.health > 0) return damage;
   for (const p of V.occupants(room, v)) {
     suicideDeath(p, users.get(p.sessionId) ?? { deaths: 0 }, db); // dies even if its session is already gone
     broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SUICIDE, 0, 1, p.slot, 0, 0, 0, 0, 0, 0]);
   }
-  explodeVehicle(room, v, player.slot);
-  return null;
+  explodeVehicle(room, v, bySlot);
+  return damage;
+}
+
+// LeaveVehicle (202) pushed by the server; ammo kept is lost. ponytail: whether client 22 accepts a server-made 202 is
+// verified live only for the bike.
+function ejectCrew(room, v) {
+  for (const p of V.occupants(room, v)) {
+    const seat = p.vehicle.seat;
+    broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.LEAVE_VEHICLE, 0, 0, v.id, seat, 0, 0, 0, 0, 0, 0]);
+    v.seats[seat].player = null;
+    p.vehicle = null;
+  }
+}
+
+function vehicleEnvironmentDamage(room, player, payload, db) {
+  const v = vehicleOf(room, payload[4]);
+  const per = Number(payload[6]);
+  if (!v || v.health <= 0 || player.vehicle?.id !== v.id || !(per > 0)) return null;
+  const sunk = per === 1;
+  if (sunk && v.kind === 3) return null;
+  if (sunk && v.code === BIKE) {
+    if (v.burning) return null;
+    v.burning = true;
+    ejectCrew(room, v);
+    const burn = setInterval(() => {
+      if (v.health <= 0 || room.state !== 2 || room.vehicles?.get(v.id) !== v) return clearInterval(burn);
+      damageVehicle(room, v, BIKE_PCT, player.slot, db);
+    }, 1000);
+    damageVehicle(room, v, BIKE_PCT, player.slot, db);
+    return null;
+  }
+  const pct = !sunk ? Math.trunc(Number(payload[5]) / per) : v.kind === 2 ? 100 : WATER_PCT;
+  if (!(pct > 0)) return null;
+  const damage = damageVehicle(room, v, pct, player.slot, db);
+  if (v.health <= 0) return null;
+  const out = padded(payload, 9);
+  out[5] = damage;
+  out[7] = damage;
+  out[8] = v.health;
+  return { payload: out };
 }
 
 const HANDLERS = {
