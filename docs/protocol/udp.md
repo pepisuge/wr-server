@@ -53,7 +53,7 @@ The first 29 bytes are plaintext; the body is XORed with `0xC3` (runs of `c3` ar
 
 Walking forward moves along `(sin yaw, -cos yaw)` at ~75 units/s. Position matches the target position `PlayerDamage` carries in plaintext over TCP.
 
-Only `0x31` has been observed from a real client during normal movement; `0x10`/`0x30`/`0x32`/`0x34` have never been captured.
+On foot the client sends `0x31`. While seated in a vehicle it sends `0x32` instead (90 bytes, every ~0.5 s, captured on a motorcycle): the decrypted body carries the vehicle id as a u16 LE at body offset 3 (`15 00` = vehicle 21), a growing counter, **X and Z in metres** as floats at body offsets 15 and 23 (a metre is 20 on-foot units: on a run-over the vehicle and the victim were 9-22 units apart) and the speed at offset 43 (km/h, roughly). After the vehicle is destroyed with the rider alive the client sends no frame at all. `0x10`/`0x30`/`0x34` have never been captured.
 
 ## Tunnel header: what the receiving client validates
 

@@ -145,6 +145,34 @@ Server-side, ported from ToXiiC's room thread: client 22 does not bleed by itsel
 - Can damage when `attacker.team != victim.team || room.friendlyFire || mode == FFA`.
 - A friendly-fire kill penalizes the shooter (`kills--`, `deaths++`).
 
+### Vehicles (GameSubs 200-202, 102, 104, 151, 153)
+
+`node/game/vehicles.js` loads `vehicletypes` (health, respawn interval, kind 1 surface / 2 air / 3 ship), `vehicleseats`
+(weapons and ammo per seat), `vehicleweapons` (damage, efficiency % vs personal/surface/air/ship) and `map_vehicles`
+(the map's own vehicle ids, the ones the client sends). A fresh set is created at every match start.
+Layouts from ToXiiC's G1 handlers (its block n = `payload[n-4]`), checks from the Chapter-1 reference:
+
+- EnterVehicle 200: `[2]` vehicle id (real client 22: `[0, 0, 26, 0 x7]`). Reply `[2]` id, `[3]` seat, `[4]` health, `[5]` max, `[6..9]` seat ammo. Only the team inside (or anyone if empty).
+- ChangeSeat 201: `[2]` id, `[3]` target seat, `[4..7]` ammo of the old seat. Reply `[3]` new, `[4]` old seat, `[5..8]` ammo of the new seat.
+- LeaveVehicle 202: `[2]` id, `[4..7]` ammo kept for the seat. Reply `[3]` seat.
+- Repair 102: `[2]` id, `[3]` 1 = repair tower (20%); spanner DR01 10%, pipe wrench DR02 15%; one every 2 s. Reply `[3]` health, `[4]` max.
+- ObjectDamage 104: `[2]` 1 personal weapon / 0 vehicle weapon or artillery, `[3]` vehicle id, `[9]` 0 main / 1 sub weapon, `[10]`=1 and `[11]` radius %, `[22]` weapon (or the attacker's vehicle code). Client 22 also sends `[5]` = the attacker's own vehicle id when shooting from one (live: 8 from a K1A1; junk on foot). Damage = power x efficiency % (item `surface/air/ship`, or the vehicle weapon's list) x radius %. Reply `[4]` attacker slot, `[12]` health, `[13]` previous.
+- At 0 health: each crew member gets a PlayerDeath (152), then ObjectDestroy 153 (ToXiiC's explode packet without its Nexon-only field), then VehicleSpawn 151 after the interval.
+- PlayerDamage 103 with `[2]` = 0 is a vehicle weapon (the attacker's seat weapon, `[22]` = vehicle code) or artillery (needs DX01).
+- ROOM_HEALTH 0x7541 now carries each player's vehicle/seat and every vehicle's health.
+- EnvironmentDamage 500 with `[2]` != 1 is a vehicle's (ToXiiC `WorldDamage`): `[4]` vehicle id, damage % = `[5]` / `[6]` (integer division), `[6]` = 1 means sunk in water. The client repeats that packet every second while under water; ToXiiC's flat 60% blew a bike up in 2 s (live), so water depends on the vehicle (owner's design): ships ignore it; aircraft, tanks (`EE`/`EF`/`EG`/`EI`), the truck, cars (`ED0x`) and the motorcycle (`EC01`) are destroyed at once (100%); anything else (fixed guns) 5% a tick. At 0 the crew dies as Suicide 157, then ObjectDestroy 153. Reply `[5]` = `[7]` = damage, `[8]` = vehicle health. **The crew always dies with the vehicle.** A rider kept alive (tried: seat freed, survived the blast) stays "seated" in client 22: it stops sending UDP frames and is put back on the seat when the vehicle respawns; a server-made LeaveVehicle 202 is ignored (the client takes it as the echo of its own action). Getting a rider out alive would need the client's ObjectDestroy (153) / 202 handlers decompiled (not done).
+- **Breathing** (drowning): with the breath bar empty client 22 sends a Heal (101) every second, always `[0,0,0,0,1,...]` (own slot, no tower flag, `[4]` = 1), and applies no damage itself (live: health stayed full, the stream stopped on surfacing). The server takes 250 HP (25%) per tick (`DROWN_DAMAGE`, owner's choice), sends the health silently in `ROOM_HEALTH`, and at 0 kills with a Suicide. A player holding a medic kit is read as a heal.
+
+Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, leave, damage from a tank's cannon/MG and from RPG/launchers on foot, destruction, respawn. Not yet live: repair, vehicle weapons on players, crew killed with the vehicle.
+
+### Late loaders and the class of the others
+
+Client 22 drops a Spawn (150) that reaches it before its map has loaded. A slow loader (a phone under Winlator, live) therefore never saw the players who spawned meanwhile and showed them all as Engineers (the roster says class 0 until a player has spawned). When a player sends GetMission (402, "map loaded"), the server now also replays, to it alone and 300 ms after the StartMission reply, the last Spawn of every other alive player (`lastSpawnPayload`, class in `[3]`).
+
+### Run over by a vehicle
+
+Live, client 22 (two real clients): the **victim's** client reports its own EnvironmentDamage (500) with `[2]` = 1, `[3]` = 4 (shock), `[5]` = damage = **12 x the impact speed** (`[17]`; capped at 37 = 444 HP), `[6]` = the same damage as a float, `[14..16]` = the impact direction (unit vector). `[7]`/`[8]` are uninitialised memory (constant code and stack addresses). There is **no attacker** in the packet, so the server finds the driver from the UDP: the nearest vehicle (0x32 frame, x/z in metres, see udp.md) within 400 units of the victim's last on-foot position, seen in the last 1.5 s; its lowest occupied seat is the driver. An enemy driver gets the kill (PlayerDeath with the vehicle's code, header slot = the driver); a teammate's hit is ignored (no friendly fire, the victim's health is pushed back with ROOM_HEALTH); no vehicle nearby: a plain suicide as before. Not run over by bots: only a real client reports the shock.
+
 ### Client-side behaviours
 
 - The client leaves the room by itself after about **115 s** without input (anti-AFK timer).
