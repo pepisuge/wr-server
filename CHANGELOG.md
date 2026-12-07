@@ -7,6 +7,10 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 - Vehicles and artillery (Urban Ops / Battle Group): enter, change seat, leave, repair, damage to and from vehicles, destruction kills the crew, respawn after the vehicle's interval (#5). Vehicles also take environment damage (crashes, by vehicle in water: ships unharmed, every land and air vehicle destroyed at once, the crew dies with it. Run over by a vehicle: the kill goes to the driver (found from the UDP vehicle frames), no friendly fire. A client that loads the map late is sent the Spawn of the players already in (their class), which it had dropped). Drowning: 25% of the health per second with an empty breath bar (the client sends a Heal tick, no damage of its own). Data from the existing `vehicletypes`, `vehicleseats`, `vehicleweapons`, `map_vehicles` tables.
 
+- Flags: capture (156), 3 points for a first capture, a ticket off the other team per capture, flags and points in the scoreboard and the end-of-match table (#4, Conquest not finished). A client that loads its map late is now sent the spawns, flags and vehicle seats it missed.
+
+- Development: `WR_HOTRELOAD=1` reloads the game logic on file change; GM room commands `/tickets`, `/flag`, `/sethp`.
+
 ## v0.1.0 (2026-11-16)
 
 First tagged release: everything up to here.
