@@ -106,7 +106,7 @@ async function main() {
   // their rooms. The modules that hold loaded data or live connections (KEEP) stay, the rest is required again. Timers
   // already running (round tick, bleeding) keep the old code until the next match.
   if (process.env.WR_HOTRELOAD) {
-    const KEEP = /[\\/](state|internal-client|clan|coupon|items|maps|progression|userlist|web|shop|ping|emblems)\.js$/;
+    const KEEP = /[\\/](state|internal-client|clan|coupon|items|maps|progression|userlist|web|shop|ping|emblems|referral)\.js$/;
     const gameDir = path.join(__dirname, 'game') + path.sep;
     let pending;
     fs.watch(gameDir, (ev, file) => {

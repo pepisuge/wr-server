@@ -59,9 +59,9 @@ async function onLevelUp(db, inviteeId, newLevel) {
     return levels;
   });
   if (!paid) return;
-  const chat = require('./chat'); // lazy: chat.js -> gm.js -> rooms.js -> progression.js
+  // Held until the player is back in the room (handleBackToLobby): the results screen the client is on now draws no chat.
   for (const u of users.values()) {
-    if (ids.includes(Number(u.id))) chat.sendSystemWhisper(u.socket, `Referral: +${paid * REWARD_DAYS} days of premium.`);
+    if (ids.includes(Number(u.id))) u.pendingNotice = `Referral: +${paid * REWARD_DAYS} days of premium.`;
   }
 }
 
