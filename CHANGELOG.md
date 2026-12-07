@@ -5,7 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
-- Vehicles and artillery (Urban Ops / Battle Group): enter, change seat, leave, repair, damage to and from vehicles, destruction kills the crew, respawn after the vehicle's interval (#5). Vehicles also take environment damage (crashes, by vehicle in water: ships unharmed, every land and air vehicle destroyed at once, the crew dies with it. Run over by a vehicle: the kill goes to the driver (found from the UDP vehicle frames), no friendly fire). Drowning: 25% of the health per second with an empty breath bar (the client sends a Heal tick, no damage of its own). Data from the existing `vehicletypes`, `vehicleseats`, `vehicleweapons`, `map_vehicles` tables.
+- Vehicles and artillery (Urban Ops / Battle Group): enter, change seat, leave, repair, damage to and from vehicles, destruction kills the crew, respawn after the vehicle's interval (#5). Vehicles also take environment damage (crashes, by vehicle in water: ships unharmed, every land and air vehicle destroyed at once, the crew dies with it. Run over by a vehicle: the kill goes to the driver (found from the UDP vehicle frames), no friendly fire. A client that loads the map late is sent the Spawn of the players already in (their class), which it had dropped). Drowning: 25% of the health per second with an empty breath bar (the client sends a Heal tick, no damage of its own). Data from the existing `vehicletypes`, `vehicleseats`, `vehicleweapons`, `map_vehicles` tables.
 
 ## v0.1.0 (2026-11-16)
 

@@ -120,6 +120,17 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   users.delete('a');
   users.delete('b');
 
+  // a late loader (402) gets the Spawn of the players already in, with their class (client 22 drops earlier ones)
+  const sent = [];
+  ua.socket = { write: (buf) => sent.push(buf) };
+  users.set('a', ua);
+  Object.assign(b, { alive: true, lastSpawnPayload: [0, 0, 0, 1, 1, 0, 0, 0, 0, 0] });
+  Object.assign(a, { alive: true, lastSpawnPayload: null });
+  HANDLERS[SUB.GET_MISSION](room, a, [0, 0, 0, 0, 0, 0], ua, db);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.strictEqual(sent.length, 1, 'only the other spawned player is replayed, to the asker alone');
+  users.delete('a');
+
   // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0
   Object.assign(a, { alive: true, health: 1000, vehicle: null, weapon: 0 });
   const breath = [0, 0, a.slot, 0, 1, 0, 0, 0, 0, 0];
