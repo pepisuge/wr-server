@@ -129,6 +129,11 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   HANDLERS[SUB.GET_MISSION](room, a, [0, 0, 0, 0, 0, 0], ua, db);
   await new Promise((r) => setTimeout(r, 400));
   assert.strictEqual(sent.length, 1, 'only the other spawned player is replayed, to the asker alone');
+  sent.length = 0;
+  board(b, 6, ub); // now seated: its Spawn and its seat are both replayed
+  HANDLERS[SUB.GET_MISSION](room, a, [0, 0, 0, 0, 0, 0], ua, db);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.strictEqual(sent.length, 2, 'spawn + seat');
   users.delete('a');
 
   // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0

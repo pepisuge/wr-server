@@ -280,12 +280,20 @@ function handleGetMission(room, player, payload) {
   out[5] = 1;
   // Client 22 drops a Spawn (150) that arrives before its map has loaded (the fake client's note on FUN_004e37b0), so a
   // slow loader (a phone, live) never saw the players who spawned meanwhile and kept them as Engineers. Now that it asks
-  // for the snapshot (402), replay their last Spawn to it alone, after the StartMission reply.
+  // for the snapshot (402), replay their last Spawn (and the seat of those already in a vehicle) to it alone, after the
+  // StartMission reply.
   const sock = users.get(player.sessionId)?.socket;
   const spawned = [...room.players.values()].filter((p) => p !== player && p.alive && p.lastSpawnPayload);
   if (sock && spawned.length) {
     setTimeout(() => {
       for (const p of spawned) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SPAWN, ...p.lastSpawnPayload]);
+      // and whoever is already in a vehicle: the 200 it was sent while loading is dropped too (the bike showed no rider)
+      for (const p of spawned) {
+        const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
+        if (!v || !p.alive) continue;
+        const seat = v.seats[p.vehicle.seat];
+        broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.ENTER_VEHICLE, 0, 0, v.id, seat.id, v.health, v.maxHealth, ...seat.ammo]);
+      }
     }, 300);
   }
   return { newType: SUB.START_MISSION, payload: out, selfTarget: true };
