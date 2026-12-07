@@ -10,6 +10,21 @@ const END_GAME = 0x7560;
 // Game/Enums/Mode.cs - only the three modes actually implemented here.
 const EXPLOSIVE_MODE = 0;
 const TDM_MODE = 2;
+const CONQUEST_MODE = 3;
+const ticketMode = (room) => room.mode === TDM_MODE || room.mode === CONQUEST_MODE; // both play on a ticket pool per team
+
+// Chapter-1 Modes/Conquest.cs (client 22 offers it on maps with flags, Urban Ops / Battle Group): each team's pool starts
+// at 999 and loses 2 a second, slowed down by the flags it holds (one drop every flags+1 seconds); a death takes 1.
+const flagCount = (room, team) => (room.flags || []).filter((f) => f === team).length;
+function tickConquest(room) {
+  room.slow ||= [0, 0];
+  for (const t of [0, 1]) {
+    if (room.slow[t] === 0) {
+      room.tickets[t] = Math.max(0, room.tickets[t] - 2);
+      room.slow[t] = flagCount(room, t);
+    } else room.slow[t] -= 1;
+  }
+}
 
 function countAlive(room, team) {
   return [...room.players.values()].filter((p) => p.team === team && p.alive).length;
@@ -31,18 +46,13 @@ function leaderKills(room) {
 // team. Shared by GameTick's live HUD value and the on-demand Scoreboard
 // packet (gamesubs.js) so they can never disagree.
 function scoreboardValues(room) {
-  if (room.mode === TDM_MODE) return [room.tickets[0], room.tickets[1]];
+  if (ticketMode(room)) return [room.tickets[0], room.tickets[1]];
   if (room.mode === EXPLOSIVE_MODE) return [countAlive(room, 0), countAlive(room, 1)];
   return [maxKills(room), leaderKills(room)];
 }
 
-// Ported (loosely) from Room.Process() + Packets/GameTick.cs. The reference
-// runs a real per-room thread driving round timers, win conditions, vehicle
-// respawns, and damage/kill scoring. ScoreboardA/B used to be hardcoded 0
-// here - that's the "000" a player saw in the kill-target HUD instead of
-// the room's actual setting. For TDM, ScoreboardA/B are the two teams'
-// remaining ticket pools (TeamDeathMatch.ScoreboardA/B) instead of FFA's
-// target-kills/leader-kills.
+// Room.Process() + Packets/GameTick.cs, loosely. ScoreboardA/B: FFA target kills / leader kills, TDM the two teams'
+// remaining tickets.
 function startRoundTimer(room, db) {
   // Clan war: who was there at the start decides whether the result counts (see settleWar).
   if (room.isClanWar > 0) room.warTeams = [0, 1].map((t) => [...room.players.values()].filter((p) => p.team === t).length);
@@ -78,10 +88,17 @@ function startRoundTimer(room, db) {
 
     room.upTick += 1000;
     room.downTick -= 1000;
+    if (room.mode === CONQUEST_MODE) {
+      tickConquest(room);
+      if (checkWinCondition(room)) {
+        endRound(room, db);
+        return;
+      }
+    }
     const [scoreA, scoreB] = scoreboardValues(room);
     // ToXiiC-Core's RoomThread: TDM/Conquest send AliveDerb/AliveNIU here;
     // FFA leaves DerbRounds/NIURounds, never touched in that mode - stays 0/0.
-    const [tickA, tickB] = room.mode === TDM_MODE ? [countAlive(room, 0), countAlive(room, 1)] : [0, 0];
+    const [tickA, tickB] = ticketMode(room) ? [countAlive(room, 0), countAlive(room, 1)] : [0, 0];
     broadcastPacket(sockets, XOR.external, GAME_TICK, [room.upTick, room.downTick, tickA, tickB, scoreA, scoreB, 2, 0, 30]);
     if (room.downTick <= 0) endRound(room, db);
   }, 1000);
@@ -102,8 +119,9 @@ function checkWinCondition(room) {
   if (room.state !== 2) return false;
   if (room.mode === EXPLOSIVE_MODE) return false; // round/match end is tick-polled (tickExplosive), not kill-event-triggered - OnDeath is a no-op in the reference
 
-  if (room.mode === TDM_MODE) {
+  if (ticketMode(room)) {
     if (room.tickets[0] <= 0 || room.tickets[1] <= 0) return true;
+    if (room.mode === CONQUEST_MODE && room.flags && (!flagCount(room, 0) || !flagCount(room, 1))) return true; // a team lost its last flag
     const teamsPresent = new Set([...room.players.values()].map((p) => p.team));
     return teamsPresent.size < 2; // one side has no players left
   }
@@ -117,18 +135,8 @@ function checkWinCondition(room) {
 // needs objective-based modes - flags, bomb plants - none of which exist
 // here yet).
 //
-// ponytail/bug found: the reference's real field order is
-// [OK, CurrentRoundTeamA, CurrentRoundTeamB, killsDerb, deathsDerb, killsNIU,
-// deathsNIU, 0, 0, playerCount, ...] (Packets/EndGame.cs) - CurrentRoundTeamA/B
-// come right after OK, not after the kill/death totals. This file had them
-// swapped: team round fields were sent in the trailing 0,0 slot while
-// position 1-2 (what CurrentRoundTeamA/B actually is) stayed hardcoded at
-// 0,0. Two live experiments (guide Fase 25 for FFA, and this session for
-// Explosive, both directions) "disproved" changing the value at the *wrong*
-// position - the client was always reading a fixed 0,0 for the field it
-// actually uses, so of course nothing changed. Not yet re-tested live with
-// the field order fixed - do that before declaring the win/lose mystery
-// solved either way.
+// Field order (Packets/EndGame.cs): [OK, CurrentRoundTeamA, CurrentRoundTeamB, killsDerb, deathsDerb, killsNIU,
+// deathsNIU, 0, 0, playerCount, ...].
 function endRound(room, db) {
   stopRoundTimer(room);
   room.state = 1; // Waiting
@@ -141,12 +149,7 @@ function endRound(room, db) {
     teamDeaths[p.team] = (teamDeaths[p.team] || 0) + p.deaths;
   }
 
-  // CurrentRoundTeamA/B (guide Fase 24/25's "round" fields): Explosive has
-  // real per-round win counts (teamRounds). Other modes: ponytail hypothesis,
-  // not a confirmed port - ToXiiC-Core's EndGame.cs sends
-  // KillsDerbaranLeft/KillsNIULeft (our room.tickets) here instead of a
-  // hardcoded 0/0, for every non-Explosive mode including FFA. Needs live
-  // retest now that it's in the right packet position.
+  // CurrentRoundTeamA/B: Explosive's round wins; other modes the tickets left, as ToXiiC-Core's EndGame.cs sends.
   if (room.isClanWar > 0) settleWar(room, db, players, teamKills);
 
   const roundFields =
@@ -154,8 +157,8 @@ function endRound(room, db) {
   const fields = [1, ...roundFields, teamKills[0], teamDeaths[0], teamKills[1], teamDeaths[1], 0, 0, players.length];
   for (const p of players) {
     const u = users.get(p.sessionId);
-    const { xpEarned, moneyEarned } = u ? applyMatchEnd(db, u, p.kills, room) : { xpEarned: 0, moneyEarned: 0 };
-    fields.push(p.slot, p.kills, p.deaths, 0, p.kills, moneyEarned, xpEarned, u ? u.xp : 0);
+    const { xpEarned, moneyEarned } = u ? applyMatchEnd(db, u, p.kills + (p.flagPoints || 0), room) : { xpEarned: 0, moneyEarned: 0 };
+    fields.push(p.slot, p.kills, p.deaths, p.flags || 0, p.kills + (p.flagPoints || 0), moneyEarned, xpEarned, u ? u.xp : 0);
   }
   fields.push(room.master);
 
@@ -174,10 +177,10 @@ function settleWar(room, db, players, teamKills) {
   let score;
   if (!present[0] || !present[1]) score = present.map(Number);
   else if (room.mode === EXPLOSIVE_MODE) score = room.teamRounds;
-  else if (room.mode === TDM_MODE) score = room.tickets;
+  else if (ticketMode(room)) score = room.tickets;
   else score = teamKills;
   const winner = score[0] === score[1] ? null : score[0] > score[1] ? room.clan1 : room.clan2;
   require('./clan').recordWar(db, room.clan1, room.clan2, winner);
 }
 
-module.exports = { settleWar, startRoundTimer, stopRoundTimer, checkWinCondition, endRound, scoreboardValues };
+module.exports = { tickConquest, flagCount, settleWar, startRoundTimer, stopRoundTimer, checkWinCondition, endRound, scoreboardValues };
