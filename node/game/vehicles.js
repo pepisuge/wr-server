@@ -47,7 +47,6 @@ function createRoomVehicles(mapId) {
 
 function resetVehicle(v) {
   v.health = v.maxHealth;
-  v.burning = false;
   for (const s of v.seats) s.player = null;
 }
 

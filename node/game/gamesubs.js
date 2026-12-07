@@ -971,61 +971,38 @@ function explodeVehicle(room, v, bySlot) {
 
 // Environment damage to a vehicle (ToXiiC WorldDamage, [2] != 1), reported by someone inside it: [4] vehicle id,
 // [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water: the client repeats that
-// packet every second while under water, and ToXiiC's flat 60% a packet blew a bike up in two seconds with the rider
-// still on it (live), so water is by vehicle (owner's design): ships ignore it; aircraft, tanks and trucks (hard to
-// get out of) are destroyed at once; motorcycles and cars burn down in two ticks and the crew survives the blast in two ticks; anything else
-// (fixed guns) loses 5% a tick. Classes by catalog code: EC01 bike, ED01-ED05/ED09 cars, ED08 truck, EE/EF/EG/EI tanks.
+// packet every second while under water, and ToXiiC's flat 60% a packet blew a bike up in two seconds (live), so water
+// is by vehicle (owner's design): ships ignore it; aircraft, tanks and trucks (hard to get out of) are destroyed at
+// once; motorcycles and cars lose 66% a tick (two ticks); anything else (fixed guns) 5% a tick. The crew always dies
+// with the vehicle: a rider kept alive stays "seated" in the client, which stops sending frames and is put back on the
+// seat when the vehicle respawns (live; a server-made 202 is ignored). Classes by catalog code: EC01 bike,
+// ED01-ED05/ED09 cars, ED08 truck, EE/EF/EG/EI tanks.
 const WATER_PCT = 5;
-const BIKE_PCT = 66;
-const EJECTS = /^(EC01|ED0[1-5]|ED09)$/; // bike and cars (ED08, the truck, is not one)
+const LIGHT_PCT = 66;
+const LIGHT = /^(EC01|ED0[1-5]|ED09)$/; // bike and cars (ED08, the truck, is not one)
 const INSTANT = /^(ED08|E[EFGI]\d\d)$/; // truck and tanks
-function damageVehicle(room, v, pct, bySlot, db) {
-  const damage = Math.ceil((v.maxHealth * pct) / 100);
-  v.health = Math.max(0, v.health - damage);
-  if (v.health > 0) return damage;
-  for (const p of V.occupants(room, v)) {
-    suicideDeath(p, users.get(p.sessionId) ?? { deaths: 0 }, db); // dies even if its session is already gone
-    broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SUICIDE, 0, 1, p.slot, 0, 0, 0, 0, 0, 0]);
-  }
-  explodeVehicle(room, v, bySlot);
-  return damage;
-}
-
-// Client 22 ignores a LeaveVehicle (202) made by the server (live: the rider kept driving); the explosion a second later
-// throws the rider out alive. So the seats are only freed here, so that the crew is not killed with the vehicle.
-function releaseCrew(room, v) {
-  for (const p of V.occupants(room, v)) {
-    v.seats[p.vehicle.seat].player = null;
-    p.vehicle = null;
-  }
-}
-
 function vehicleEnvironmentDamage(room, player, payload, db) {
   const v = vehicleOf(room, payload[4]);
   const per = Number(payload[6]);
   if (!v || v.health <= 0 || player.vehicle?.id !== v.id || !(per > 0)) return null;
   const sunk = per === 1;
   if (sunk && v.kind === 3) return null;
-  if (sunk && EJECTS.test(v.code)) {
-    if (v.burning) return null;
-    v.burning = true;
-    releaseCrew(room, v);
-    const burn = setInterval(() => {
-      if (v.health <= 0 || room.state !== 2 || room.vehicles?.get(v.id) !== v) return clearInterval(burn);
-      damageVehicle(room, v, BIKE_PCT, player.slot, db);
-    }, 1000);
-    damageVehicle(room, v, BIKE_PCT, player.slot, db);
-    return null;
-  }
-  const pct = !sunk ? Math.trunc(Number(payload[5]) / per) : v.kind === 2 || INSTANT.test(v.code) ? 100 : WATER_PCT;
+  let pct = Math.trunc(Number(payload[5]) / per);
+  if (sunk) pct = v.kind === 2 || INSTANT.test(v.code) ? 100 : LIGHT.test(v.code) ? LIGHT_PCT : WATER_PCT;
   if (!(pct > 0)) return null;
-  const damage = damageVehicle(room, v, pct, player.slot, db);
-  if (v.health <= 0) return null;
+  const damage = Math.ceil((v.maxHealth * pct) / 100);
+  v.health = Math.max(0, v.health - damage);
   const out = padded(payload, 9);
   out[5] = damage;
   out[7] = damage;
   out[8] = v.health;
-  return { payload: out };
+  if (v.health > 0) return { payload: out };
+  for (const p of V.occupants(room, v)) {
+    suicideDeath(p, users.get(p.sessionId) ?? { deaths: 0 }, db); // dies even if its session is already gone
+    broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SUICIDE, 0, 1, p.slot, 0, 0, 0, 0, 0, 0]);
+  }
+  explodeVehicle(room, v, player.slot);
+  return null;
 }
 
 const HANDLERS = {
