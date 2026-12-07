@@ -165,9 +165,9 @@ Layouts from ToXiiC's G1 handlers (its block n = `payload[n-4]`), checks from th
 
 Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, leave, damage from a tank's cannon/MG and from RPG/launchers on foot, destruction, respawn. Not yet live: repair, vehicle weapons on players, crew killed with the vehicle.
 
-### Late loaders and the class of the others
+### Late loaders: the snapshot
 
-Client 22 drops a Spawn (150) that reaches it before its map has loaded. A slow loader (a phone under Winlator, live) therefore never saw the players who spawned meanwhile and showed them all as Engineers (the roster says class 0 until a player has spawned). When a player sends GetMission (402, "map loaded"), the server now also replays, to it alone and 300 ms after the StartMission reply, the last Spawn of every other alive player (`lastSpawnPayload`, class in `[3]`).
+Client 22 drops every game packet that reaches it before its map has loaded. A slow loader (a phone under Winlator, live) therefore missed whatever happened meanwhile: players showed as Engineers, a bike had no rider, taken flags looked neutral. When a player sends GetMission (402, "map loaded"), `sendSnapshot` (`gamesubs.js`) replays to it alone, 300 ms after the StartMission reply, the packets that would have told it: the last Spawn of every other alive player (class in `[3]`), the flags already taken (156), the seat of every player in a vehicle (200). Each kind of state is one entry of the `SNAPSHOT` list; a new feature or mode adds its own. The reference instead sends one packet, RoomMapData (29968: flags, per-player class/weapon/health/vehicle, changed vehicles); not tried on client 22.
 
 ### Run over by a vehicle
 

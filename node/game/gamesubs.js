@@ -266,6 +266,34 @@ function handleUserLimit(room, player, payload) {
   return { payload: out, updateLobby: true };
 }
 
+// Late-loader snapshot. Client 22 drops any game packet that reaches it before its map has loaded (a slow loader, a phone
+// under Winlator, live), so whatever happened meanwhile is replayed to it alone once it asks for the state (402), 300 ms
+// after the StartMission reply. Every piece of match state a newcomer must see gets ONE entry here: (room, asker) ->
+// [[senderSlot, sub, ...payload]] - the packets that would have told it. A new feature or mode adds its entry, nothing else.
+const SNAPSHOT = [
+  // players already in: their last Spawn (carries the class)
+  (room, me) => alive(room, me).map((p) => [p.slot, SUB.SPAWN, ...p.lastSpawnPayload]),
+  // flags already taken (not the two spawn anchors)
+  (room, me) => (room.flags || []).flatMap((st, i) =>
+    st === -1 || getMap(room.map)?.spawnFlags.includes(i) ? [] : [[me.slot, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]]),
+  // players already in a vehicle: the seat (the bike showed no rider)
+  (room, me) => alive(room, me).flatMap((p) => {
+    const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
+    return v ? [[p.slot, SUB.ENTER_VEHICLE, 0, 0, v.id, v.seats[p.vehicle.seat].id, v.health, v.maxHealth, ...v.seats[p.vehicle.seat].ammo]] : [];
+  }),
+];
+const alive = (room, me) => [...room.players.values()].filter((p) => p !== me && p.alive && p.lastSpawnPayload);
+
+function sendSnapshot(room, player) {
+  const sock = users.get(player.sessionId)?.socket;
+  if (!sock) return;
+  const packets = SNAPSHOT.flatMap((f) => f(room, player));
+  if (!packets.length) return;
+  setTimeout(() => {
+    for (const [slot, sub, ...fields] of packets) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, slot, room.id, 2, sub, ...fields]);
+  }, 300);
+}
+
 // Ported from Game/Handlers/Game/Ingame/Setup.cs. The reference's own
 // comments read "Set(2, 3); // ?" - these four values are magic constants
 // nobody fully documented even in the original, so they're copied as-is
@@ -279,27 +307,7 @@ function handleGetMission(room, player, payload) {
   out[3] = 500;
   out[4] = 0;
   out[5] = 1;
-  // Client 22 drops a Spawn (150) that arrives before its map has loaded (the fake client's note on FUN_004e37b0), so a
-  // slow loader (a phone, live) never saw the players who spawned meanwhile and kept them as Engineers. Now that it asks
-  // for the snapshot (402), replay their last Spawn (and the seat of those already in a vehicle) to it alone, after the
-  // StartMission reply.
-  const sock = users.get(player.sessionId)?.socket;
-  const spawned = [...room.players.values()].filter((p) => p !== player && p.alive && p.lastSpawnPayload);
-  const taken = (room.flags || []).map((st, i) => [i, st]).filter(([i, st]) => st !== -1 && !getMap(room.map)?.spawnFlags.includes(i));
-  if (sock && (spawned.length || taken.length)) {
-    setTimeout(() => {
-      for (const p of spawned) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SPAWN, ...p.lastSpawnPayload]);
-      // the flags already taken (a 156 sent while loading is dropped as well)
-      for (const [i, st] of taken) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, player.slot, room.id, 2, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]);
-      // and whoever is already in a vehicle: the 200 it was sent while loading is dropped too (the bike showed no rider)
-      for (const p of spawned) {
-        const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
-        if (!v || !p.alive) continue;
-        const seat = v.seats[p.vehicle.seat];
-        broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.ENTER_VEHICLE, 0, 0, v.id, seat.id, v.health, v.maxHealth, ...seat.ammo]);
-      }
-    }, 300);
-  }
+  sendSnapshot(room, player);
   return { newType: SUB.START_MISSION, payload: out, selfTarget: true };
 }
 
