@@ -152,6 +152,11 @@ function handleTunnel(socket, msg, rinfo) {
   const from = sender.udpEndpoint;
   if (!from || from.address !== rinfo.address || from.port !== rinfo.port) return countRelay(sessionId, targetId, `drop:wrong-source via ${via}`);
 
+  if (msg[14] === 0x32 && msg.length >= 29 + 27) {
+    // vehicle frame (client 22): x/z in metres at body offsets 15/23 (see runOverDriver in gamesubs.js)
+    const f = (o) => Buffer.from(msg.subarray(29 + o, 33 + o).map((x) => x ^ 0xc3)).readFloatLE(0);
+    sender.vframe = { x: f(15), z: f(23), t: Date.now() };
+  }
   if (msg[14] === 0x31) {
     recordFrame(msg);
     const s = frameStruct(msg); // last known position, for gamesubs.js's knife range check

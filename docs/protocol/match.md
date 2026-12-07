@@ -6,7 +6,7 @@ permalink: /protocol/match
 
 ## Modes
 
-`room.mode` follows the C# enum: `0` Explosive, `1` FFA, `2` TDM, `3` Conquest (not implemented).
+`room.mode` follows the C# enum: `0` Explosive, `1` FFA, `2` TDM, `3` Conquest (see below).
 
 | mode | win condition | spawn | friendly fire |
 |---|---|---|---|
@@ -37,7 +37,7 @@ It also carries `ScoreboardA/B` (in FFA: target kills and the leader's kills).
 ## Spawn (GameSub 150)
 
 - `payload[3]` is the **class**, valid `0-4` (`Engineer, Medic, Sniper, Assault, Heavy`). An out-of-range value crashes other clients.
-- `payload[2]` selects team **and** spawn point; the value-to-point mapping is not stable between sessions. `9` locked a client in a respawn loop.
+- `payload[2]` selects team **and** spawn point; the value-to-point mapping is not stable between sessions. `9` locked a client in a respawn loop. The spawn index the server answers with changes nothing in TDM (live: per-team and shared round-robins, -2, -1, 2, 10 all landed on the same per-team point), so only FFA gets a round-robin, like the reference.
 - Spawning is always **client-initiated** in both references. In TDM the client asks to respawn about **19 s** after death; the server safety-net auto-respawn is set to 25 s, reusing the player's last real spawn payload.
 - FFA uses a shared round-robin counter 0-19, reset every round.
 - `map_data` gives each map a `flag_count` and a `flag_state` `"X-Y"`: the two spawn-anchor flags, one per team.
@@ -144,6 +144,42 @@ Server-side, ported from ToXiiC's room thread: client 22 does not bleed by itsel
 - On death: `alive=false`, `deaths++`, `kills++` for the attacker, persisted fire-and-forget.
 - Can damage when `attacker.team != victim.team || room.friendlyFire || mode == FFA`.
 - A friendly-fire kill penalizes the shooter (`kills--`, `deaths++`).
+
+### Vehicles (GameSubs 200-202, 102, 104, 151, 153)
+
+`node/game/vehicles.js` loads `vehicletypes` (health, respawn interval, kind 1 surface / 2 air / 3 ship), `vehicleseats`
+(weapons and ammo per seat), `vehicleweapons` (damage, efficiency % vs personal/surface/air/ship) and `map_vehicles`
+(the map's own vehicle ids, the ones the client sends). A fresh set is created at every match start.
+Layouts from ToXiiC's G1 handlers (its block n = `payload[n-4]`), checks from the Chapter-1 reference:
+
+- EnterVehicle 200: `[2]` vehicle id (real client 22: `[0, 0, 26, 0 x7]`). Reply `[2]` id, `[3]` seat, `[4]` health, `[5]` max, `[6..9]` seat ammo. Only the team inside (or anyone if empty).
+- ChangeSeat 201: `[2]` id, `[3]` target seat, `[4..7]` ammo of the old seat. Reply `[3]` new, `[4]` old seat, `[5..8]` ammo of the new seat.
+- LeaveVehicle 202: `[2]` id, `[4..7]` ammo kept for the seat. Reply `[3]` seat.
+- Repair 102: `[2]` id, `[3]` 1 = repair tower (20%); spanner DR01 10%, pipe wrench DR02 15%; one every 2 s. Reply `[3]` health, `[4]` max.
+- ObjectDamage 104: `[2]` 1 personal weapon / 0 vehicle weapon or artillery, `[3]` vehicle id, `[9]` 0 main / 1 sub weapon, `[10]`=1 and `[11]` radius %, `[22]` weapon (or the attacker's vehicle code). Client 22 also sends `[5]` = the attacker's own vehicle id when shooting from one (live: 8 from a K1A1; junk on foot). Damage = power x efficiency % (item `surface/air/ship`, or the vehicle weapon's list) x radius %. Reply `[4]` attacker slot, `[12]` health, `[13]` previous.
+- At 0 health: each crew member gets a PlayerDeath (152), then ObjectDestroy 153 (ToXiiC's explode packet without its Nexon-only field), then VehicleSpawn 151 after the interval.
+- PlayerDamage 103 with `[2]` = 0 is a vehicle weapon (the attacker's seat weapon, `[22]` = vehicle code) or artillery (needs DX01).
+- ROOM_HEALTH 0x7541 now carries each player's vehicle/seat and every vehicle's health.
+- EnvironmentDamage 500 with `[2]` != 1 is a vehicle's (ToXiiC `WorldDamage`): `[4]` vehicle id, damage % = `[5]` / `[6]` (integer division), `[6]` = 1 means sunk in water. The client repeats that packet every second while under water; ToXiiC's flat 60% blew a bike up in 2 s (live), so water depends on the vehicle (owner's design): ships ignore it; aircraft, tanks (`EE`/`EF`/`EG`/`EI`), the truck, cars (`ED0x`) and the motorcycle (`EC01`) are destroyed at once (100%); anything else (fixed guns) 5% a tick. At 0 the crew dies as Suicide 157, then ObjectDestroy 153. Reply `[5]` = `[7]` = damage, `[8]` = vehicle health. **The crew always dies with the vehicle.** A rider kept alive (tried: seat freed, survived the blast) stays "seated" in client 22: it stops sending UDP frames and is put back on the seat when the vehicle respawns; a server-made LeaveVehicle 202 is ignored (the client takes it as the echo of its own action). Getting a rider out alive would need the client's ObjectDestroy (153) / 202 handlers decompiled (not done).
+- **Breathing** (drowning): with the breath bar empty client 22 sends a Heal (101) every second, always `[0,0,0,0,1,...]` (own slot, no tower flag, `[4]` = 1), and applies no damage itself (live: health stayed full, the stream stopped on surfacing). The server takes 250 HP (25%) per tick (`DROWN_DAMAGE`, owner's choice), sends the health silently in `ROOM_HEALTH`, and at 0 kills with a Suicide. A player holding a medic kit is read as a heal.
+
+Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, leave, damage from a tank's cannon/MG and from RPG/launchers on foot, destruction, respawn. Not yet live: repair, vehicle weapons on players, crew killed with the vehicle.
+
+### Flags (156)
+
+The client sends `[2]` = flag index while standing on one, again every ~10 s until answered. Own flag and the two spawn flags (`map_data.flag_state`) are ignored; a neutral flag goes to the taker's team, an enemy flag goes neutral first. Reply to the room: `[2]` flag, `[3]` new state (-1 neutral, 0/1 team), `[4]` old state, `[5]` flag. A first capture of a neutral flag gives the taker 3 points (max 30 flags), counted like kills in the end-of-match xp/money; what a flag is worth is Conquest's tick. Not done: Total War (165), which belongs to Siege War, a map this client does not have.
+
+### Conquest (mode 3)
+
+Client 22 offers it in the room settings (Urban Ops / Battle Group, maps whose `gamemode` allows it): the selector sends MODE_UPDATE (52) with `[2]` = 3 (live), which used to be dropped. Rules from Chapter-1's `Modes/Conquest.cs`: each team starts with **999** tickets that lose **2 a second**, slowed by the flags it holds (a drop every flags+1 seconds, spawn flag included); a death or suicide takes 1. The enemy spawn flag can be captured once the match is **5 minutes** old (`upTick` 300000). The match ends when a pool reaches 0, when a team holds no flag, or when the time is up. The HUD values are those of TDM (alive counts, tickets). Not done: the countdown fields of the tick (`type`, `ConquestCountdown`, ToXiiC only).
+
+### Late loaders: the snapshot
+
+Client 22 drops every game packet that reaches it before its map has loaded. A slow loader (a phone under Winlator, live) therefore missed whatever happened meanwhile: players showed as Engineers, a bike had no rider, taken flags looked neutral. When a player sends GetMission (402, "map loaded"), `sendSnapshot` (`gamesubs.js`) replays to it alone, 300 ms after the StartMission reply, the packets that would have told it: the last Spawn of every other alive player (class in `[3]`), the flags already taken (156), the seat of every player in a vehicle (200). Each kind of state is one entry of the `SNAPSHOT` list; a new feature or mode adds its own. The reference instead sends one packet, RoomMapData (29968: flags, per-player class/weapon/health/vehicle, changed vehicles); not tried on client 22.
+
+### Run over by a vehicle
+
+Live, client 22 (two real clients): the **victim's** client reports its own EnvironmentDamage (500) with `[2]` = 1, `[3]` = 4 (shock), `[5]` = damage = **12 x the impact speed** (`[17]`; capped at 37 = 444 HP), `[6]` = the same damage as a float, `[14..16]` = the impact direction (unit vector). `[7]`/`[8]` are uninitialised memory (constant code and stack addresses). There is **no attacker** in the packet, so the server finds the driver from the UDP: the nearest vehicle (0x32 frame, x/z in metres, see udp.md) within 400 units of the victim's last on-foot position, seen in the last 1.5 s; its lowest occupied seat is the driver. An enemy driver gets the kill (PlayerDeath with the vehicle's code, header slot = the driver); a teammate's hit is ignored (no friendly fire, the victim's health is pushed back with ROOM_HEALTH); no vehicle nearby: a plain suicide as before. Not run over by bots: only a real client reports the shock.
 
 ### Client-side behaviours
 

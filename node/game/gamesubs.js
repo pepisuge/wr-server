@@ -12,23 +12,18 @@ const { ownsItem } = require('./inventory');
 const { markSpawn, fallDamaged, strike, isTainted } = require('./anticheat');
 const { record } = require('./record');
 const { handleVoteKick, VOTE_KICK } = require('./votekick');
+const V = require('./vehicles');
 
 const GAME_PACKET = 0x7530;
 const SCOREBOARD = 0x7550;
-// Game/Enums/Packets.cs's GameCountDown - exists in the reference but is
-// dead code there (Packets/CountDown.cs ignores its own `seconds` parameter
-// and always appends a literal 0, no caller anywhere in either reference).
-// Not a port: an experiment to see whether the real client reacts to this
-// opcode with a native countdown UI, since three attempts at triggering a
-// match via GAME_PACKET/START_REPLY alone (instant, after a chat countdown,
-// with a correctly-padded payload) all left the server in a real Playing
-// state with zero visible client reaction.
+// Dead code in the reference; the autostart countdown below uses it for the client's "Game starts in N" lines.
 const GAME_COUNTDOWN = 0x7531;
 
 // Game/Enums/Mode.cs - only the three modes actually implemented here.
 const EXPLOSIVE_MODE = 0;
 const FFA_MODE = 1;
 const TDM_MODE = 2;
+const CONQUEST_MODE = 3; // client 22 sends it in MODE_UPDATE (live capture); the rules are not implemented yet
 
 // Modes/TeamDeathMatch.cs's Constants.TDMTickets, indexed by room.setting.
 const TDM_TICKETS = [30, 50, 100, 150, 200, 300];
@@ -55,6 +50,7 @@ const SUB = {
   AUTO_START: 62,
   PING_LIMIT: 59,
   SPAWN: 150,
+  FLAG: 156,
   GET_MISSION: 402,
   START_MISSION: 403,
   PLAYER_DAMAGE: 103,
@@ -70,6 +66,13 @@ const SUB = {
   WEAPON_SWITCH: 155,
   SUICIDE: 157,
   ROUND_END_CONFIRM: 7,
+  REPAIR: 102,
+  OBJECT_DAMAGE: 104,
+  VEHICLE_SPAWN: 151,
+  OBJECT_DESTROY: 153,
+  ENTER_VEHICLE: 200,
+  CHANGE_SEAT: 201,
+  LEAVE_VEHICLE: 202,
 };
 
 // A payload shorter than the highest index a handler writes would otherwise
@@ -149,13 +152,12 @@ function beginMatch(room, db) {
   }
   room.spawnPoint = undefined;
   room.groundItems = new Map();
+  for (const v of room.vehicles?.values() || []) clearTimeout(v.respawnTimer);
+  room.vehicles = V.createRoomVehicles(room.map);
+  for (const p of players) p.vehicle = null;
   for (const p of players) p.itemsPlanted = 0;
 
-  // Ported from Room.Start()'s Flags/SpawnFlags setup (maps.js, backed by
-  // the real map_data table). Doesn't pick which flag Spawn's index maps to
-  // (see nextSpawnSlot) - this just makes the map's real two team spawn-flag
-  // indices available on the room for logging/future flag-capture work,
-  // instead of being invisible.
+  // Room.Start()'s flags: the map's flag count and its two team spawn flags (map_data), logged; no capture logic yet.
   const map = getMap(room.map);
   if (map) {
     room.flags = new Array(map.flagCount).fill(-1);
@@ -167,13 +169,12 @@ function beginMatch(room, db) {
   }
   // TeamDeathMatch.Initilize's ticket pools - one per team, both start full.
   // Not meaningful for other modes, but harmless to set regardless.
-  room.tickets = [TDM_TICKETS[room.setting] ?? 30, TDM_TICKETS[room.setting] ?? 30];
+  const pool = room.mode === CONQUEST_MODE ? 999 : (TDM_TICKETS[room.setting] ?? 30);
+  room.tickets = [pool, pool];
+  room.slow = [0, 0];
   room.state = 2; // Playing
   startRoundTimer(room, db);
-  // Explosive's own round-state init (currentRound/teamRounds/bomb/downTick)
-  // must run after startRoundTimer - that call unconditionally stamps a
-  // generic downTick (3600000) first, which initExplosiveMatch then
-  // overwrites with the real per-round time (Fase 27).
+  // After startRoundTimer, which stamps a generic downTick that Explosive replaces with its per-round time.
   if (room.mode === EXPLOSIVE_MODE) initExplosiveMatch(room);
 }
 
@@ -245,18 +246,11 @@ function settingHandler(field) {
   };
 }
 
-// Ported from Game/Handlers/Game/Lobby/ChangeMode.cs's Room.Mode assignment
-// - but NOT its payload[2] read. A live capture of a real FFA-switch attempt
-// showed payload[0]=1 (FFA's real Mode enum value) while payload[2] stayed 0
-// (Explosive) - the room silently reverted to Explosive instead of
-// switching. Same flavor as this session's RoomKick/RoomInvite field-offset
-// finds: this client just doesn't put the value where the reference does
-// for this one sub. The other three settingHandler subs aren't touched -
-// no evidence they're wrong, only this one was observed failing live.
+// Lobby/ChangeMode.cs, but the client sends the mode in payload[0], not payload[2] as the reference reads (live capture).
 function handleModeUpdate(room, player, payload) {
   if (player.slot !== room.master || room.state !== 1) return null;
   const mode = Number(payload[2]); // client 22: payload[0] is always 1, the chosen mode is at [2] (live: Explosive sent [1,0,0], FFA [1,0,1])
-  if (![EXPLOSIVE_MODE, FFA_MODE, TDM_MODE].includes(mode)) return null;
+  if (![EXPLOSIVE_MODE, FFA_MODE, TDM_MODE, CONQUEST_MODE].includes(mode)) return null;
   // Clan wars are team modes only: in FFA clanmates shoot each other and those kills still counted for the clan.
   if (room.isClanWar > 0 && mode === FFA_MODE) return null;
   room.mode = mode;
@@ -275,6 +269,36 @@ function handleUserLimit(room, player, payload) {
   return { payload: out, updateLobby: true };
 }
 
+// Late-loader snapshot. Client 22 drops any game packet that reaches it before its map has loaded (a slow loader, a phone
+// under Winlator, live), so whatever happened meanwhile is replayed to it alone once it asks for the state (402), 300 ms
+// after the StartMission reply. Every piece of match state a newcomer must see gets ONE entry here: (room, asker) ->
+// [[senderSlot, sub, ...payload]] - the packets that would have told it. A new feature or mode adds its entry, nothing else.
+const SNAPSHOT = [
+  // players already in: their last Spawn (carries the class)
+  (room, me) => alive(room, me).map((p) => [p.slot, SUB.SPAWN, ...p.lastSpawnPayload]),
+  // flags already taken (not the two spawn anchors)
+  (room, me) => (room.flags || []).flatMap((st, i) =>
+    st === startFlag(room, i) ? [] : [[me.slot, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]]),
+  // players already in a vehicle: the seat (the bike showed no rider)
+  (room, me) => alive(room, me).flatMap((p) => {
+    const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
+    return v ? [[p.slot, SUB.ENTER_VEHICLE, 0, 0, v.id, v.seats[p.vehicle.seat].id, v.health, v.maxHealth, ...v.seats[p.vehicle.seat].ammo]] : [];
+  }),
+];
+// a spawn flag starts as its team's, every other flag neutral
+const startFlag = (room, i) => getMap(room.map)?.spawnFlags.indexOf(i) ?? -1;
+const alive = (room, me) => [...room.players.values()].filter((p) => p !== me && p.alive && p.lastSpawnPayload);
+
+function sendSnapshot(room, player) {
+  const sock = users.get(player.sessionId)?.socket;
+  if (!sock) return;
+  const packets = SNAPSHOT.flatMap((f) => f(room, player));
+  if (!packets.length) return;
+  setTimeout(() => {
+    for (const [slot, sub, ...fields] of packets) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, slot, room.id, 2, sub, ...fields]);
+  }, 300);
+}
+
 // Ported from Game/Handlers/Game/Ingame/Setup.cs. The reference's own
 // comments read "Set(2, 3); // ?" - these four values are magic constants
 // nobody fully documented even in the original, so they're copied as-is
@@ -288,33 +312,13 @@ function handleGetMission(room, player, payload) {
   out[3] = 500;
   out[4] = 0;
   out[5] = 1;
+  sendSnapshot(room, player);
   return { newType: SUB.START_MISSION, payload: out, selfTarget: true };
 }
 
-// Ported from Modes/FreeForAll.cs's SpawnSlot(): a round-robin index over up
-// to 20 spawn points, one counter shared by the whole room - the first spawn
-// of a round returns 0, every one after increments and wraps. room.spawnPoint
-// is reset (see handleStart) whenever a new round begins, matching
-// Initilize()'s blnFirstSpawn=true. ponytail: no real per-map spawn-point
-// *positions* (no MapManager/map data here) - this only varies which index
-// the client is told, which is what actually stops everyone rendering on
-// top of each other; it's not verified against a real map's actual layout.
-//
-// Neither TDM's nor Explosive's SpawnSlot() is overridden in the
-// reference - both inherit GameMode's own `return 0;`, no round-robin at
-// all (only FreeForAll.cs overrides it). Confirmed dead end after live
-// testing this index exhaustively for TDM across two sessions: a per-team
-// round-robin, a shared round-robin (0,1,2), and a wide deliberate spread
-// (-2, -1, 2, 10) covering sign, parity and magnitude - every single value
-// landed players at the same correct per-team point every time. A same
-// index (1) even reproduced a *different* point across two separate
-// matches, and the payload's other fields (0-6, client-supplied, never
-// decoded - see scheduleAutoRespawn) didn't correlate with that difference
-// either. Whatever picks between a flag's spawn points for TDM isn't
-// reachable through anything this server sends - same class of limit as the
-// boneId/offset-33 mysteries (guide, Fase 11/24): needs a disassembler, not
-// more guessing here. Reverted to the faithful `return 0` for anything but
-// FFA.
+// FreeForAll.cs SpawnSlot(): a round-robin over 20 spawn points per room, reset each round (room.spawnPoint), so FFA
+// players do not all appear on one spot. Other modes return 0 like the reference: in TDM the client picks the point
+// itself, no value sent here changes it (docs/protocol/match.md, Spawn).
 function nextSpawnSlot(room) {
   if (room.mode !== FFA_MODE) return 0;
   room.spawnPoint = room.spawnPoint === undefined ? 0 : (room.spawnPoint + 1) % 20;
@@ -330,6 +334,7 @@ function handleSpawn(room, player, payload) {
   clearAutoRespawn(player); // the client made it here on its own, no need for the safety net
   player.health = 1000; // covers first spawn and every respawn after a death - Entities/Player.cs's Health=1000, not 100 (confirmed in both references, not Explosive-specific)
   player.alive = true;
+  player.vehicle = null;
   player.itemsPlanted = 0;
   // Spawn.cs's GetByte(3): the class the client just spawned as (Engineer=0,
   // Medic=1, Sniper=2, Assault=3, Heavy=4). Only used for the room roster's
@@ -355,24 +360,9 @@ function handleConfirmSpawn() {
   return null;
 }
 
-// Ported from Objects/GameMode.cs's OnDamage/DamagePlayer, simplified.
-// Real per-weapon damage: `item_target_info.power` (DB table, confirmed
-// populated - e.g. DA02=200, DG05=850, DL01=2000) x a weapon-independent
-// hitbox multiplier (DB table `damage_multipliers`: head 1.5, torso 0.75,
-// lower limbs 0.33, sniper-zone 1.5 - GameMode.cs's GetHitBoxMultiplier).
-// Kills/deaths persist to user_details immediately (fire-and-forget, same
-// pattern as checkPremiumExpiry).
-//
-// The reference also applies a distance-falloff tier (Weapon.PowerPersonal,
-// "Low/Middle/High") on top of this, but the 23-field damage payload handled
-// below has no distance/radius field to key it off of - always uses the
-// closest tier (index 0). Confirmed against the full client catalog
-// (Data/items.bin, TARGET_INFO.PERSONAL - guide 17.5): index 0 is 100 for
-// nearly all guns, but not for knives/rockets (DJ/DK, 70-90) or vehicle-
-// mounted weapons (FB/FC/FD, 50-90) - PERSONAL_FALLOFF below holds only the
-// exceptions, everything else defaults to 1 (100%). Upgrade to the full
-// Low/Middle/High tiers if a distance field is ever identified in the
-// payload.
+// GameMode.cs OnDamage/DamagePlayer: item_target_info.power x the hitbox multiplier (damage_multipliers table).
+// No distance field in the payload, so the nearest falloff tier is used: PERSONAL_FALLOFF lists the weapons where it
+// is not 100% (docs/protocol/match.md, Damage).
 const PERSONAL_FALLOFF = {
   DJ01: 0.75, DJ02: 0.9, DJ03: 0.75, DJ04: 0.9, DK01: 0.7, DK02: 0.9,
   DL01: 0.5, DL02: 0, DO01: 0, DO02: 0, DO03: 0, DP02: 0, DQ01: 0, DQ02: 0,
@@ -435,7 +425,8 @@ function rejectHit(player, u, weapon, victim, now = Date.now(), impact = null) {
 }
 
 function handlePlayerDamage(room, player, payload, u, db) {
-  if (room.state !== 2 || payload.length !== 23 || Number(payload[2]) !== 1) return null;
+  const source = Number(payload[2]); // 1 = a personal weapon, 0 = a vehicle weapon or artillery
+  if (room.state !== 2 || payload.length !== 23 || (source !== 1 && source !== 0)) return null;
 
   const targetSlot = Number(payload[3]);
   const victim = [...room.players.values()].find((p) => p.slot === targetSlot);
@@ -449,23 +440,27 @@ function handlePlayerDamage(room, player, payload, u, db) {
   if (room.mode !== FFA_MODE && sameTeam && !room.friendlyFire) return null;
 
   const weapon = String(payload[22] || '').toUpperCase();
-  const impact = { x: Number(payload[14]) || 0, h: Number(payload[15]) || 0, z: Number(payload[16]) || 0 };
-  const rejected = rejectHit(player, u, weapon, victim, Date.now(), impact);
-  if (rejected) {
-    console.log(`[anticheat] hit dropped: slot ${player.slot} (${u.displayname}) -> ${victim.slot}, ${weapon}: ${rejected}`);
-    return null;
+  let damage, hsCalc = 0, headshot = false;
+  if (source === 0) {
+    damage = vehicleWeaponDamage(room, player, u, payload, 0);
+    if (damage === null) {
+      console.log(`[anticheat] hit dropped: slot ${player.slot} (${u.displayname}) -> ${victim.slot}, ${weapon}: not their vehicle weapon or artillery`);
+      return null;
+    }
+  } else {
+    const impact = { x: Number(payload[14]) || 0, h: Number(payload[15]) || 0, z: Number(payload[16]) || 0 };
+    const rejected = rejectHit(player, u, weapon, victim, Date.now(), impact);
+    if (rejected) {
+      console.log(`[anticheat] hit dropped: slot ${player.slot} (${u.displayname}) -> ${victim.slot}, ${weapon}: ${rejected}`);
+      return null;
+    }
+    // boneId (payload[11]) - sessionId = the reference's Hitbox enum: 1237 head, 1239 torso, 1241 lower limbs, 1243 sniper.
+    hsCalc = Number(payload[11]) - u.sessionId;
+    headshot = hsCalc === 1237 && !NO_HEADSHOT_WEAPON.test(weapon);
+    const basePower = getItem(weapon)?.power || FALLBACK_POWER;
+    const falloff = PERSONAL_FALLOFF[weapon] ?? 1;
+    damage = Math.round(basePower * falloff * (HITBOX_MULTIPLIER[hsCalc] ?? 0.75));
   }
-
-  // boneId (payload[11], = blocks[15]) - sessionId: matches the reference's
-  // Hitbox enum (1237 head, 1239 torso/limbs, 1241 lower limbs, 1243 sniper
-  // bone) - confirmed against real captures (guide Fase 24: 1237/1241 for
-  // "head" hits, 1239 for a "body" hit) and independently against
-  // WarRock-ToXiiC-Core's Damage.cs, which hardcodes the same three numbers.
-  const hsCalc = Number(payload[11]) - u.sessionId;
-  const headshot = hsCalc === 1237 && !NO_HEADSHOT_WEAPON.test(weapon);
-  const basePower = getItem(weapon)?.power || FALLBACK_POWER;
-  const falloff = PERSONAL_FALLOFF[weapon] ?? 1;
-  const damage = Math.round(basePower * falloff * (HITBOX_MULTIPLIER[hsCalc] ?? 0.75));
 
   const previousHealth = victim.health;
   victim.health = Math.max(0, victim.health - damage);
@@ -475,13 +470,16 @@ function handlePlayerDamage(room, player, payload, u, db) {
   out[4] = player.slot; // attacker slot: the kill feed names this one (real captures: slot 0 -> 0, slot 4 -> 4); never the client's word
   out[12] = victim.health;
   out[13] = previousHealth;
-  // shootenPart, the client's headshot hit-marker: offset 17 for the older
-  // clients this server targets (per Damage.cs's own "22 = Nexon - 21/17 =
-  // Older clients" note), not 18 - fixed off-by-one against the reference.
+  // shootenPart (headshot marker) is at offset 17 for these clients, 18 only for the Nexon client (Damage.cs note).
   if (headshot) out[17] = '99.0000';
 
   if (victim.health > 0) return { payload: out };
+  killPlayer(room, player, u, victim, db, headshot, friendlyFire);
+  return { newType: SUB.PLAYER_DEATH, payload: out };
+}
 
+// A kill's bookkeeping (stats, tickets, win check); the caller sends the death packet.
+function killPlayer(room, player, u, victim, db, headshot, friendlyFire) {
   victim.alive = false;
 
   if (friendlyFire) {
@@ -496,7 +494,7 @@ function handlePlayerDamage(room, player, payload, u, db) {
     db.query('UPDATE user_details SET deaths = deaths + 1, kills = GREATEST(0, CAST(kills AS SIGNED) - 1) WHERE id = ?', [
       player.userId,
     ]).catch((err) => console.error('PlayerDamage: failed to persist friendly-fire penalty:', err.message));
-    return { newType: SUB.PLAYER_DEATH, payload: out };
+    return;
   }
 
   victim.deaths += 1;
@@ -520,49 +518,23 @@ function handlePlayerDamage(room, player, payload, u, db) {
       console.error('PlayerDamage: failed to persist headshot:', err.message)
     );
   }
-  // TeamDeathMatch.OnDeath: a normal kill drains the *victim's own team*
-  // ticket pool, not the attacker's. ponytail: unconditional now, not just
-  // TDM - ToXiiC-Core's OnDie() decrements this for every mode (User.cs),
-  // and EndGame.cs sends it as the FFA/TDM "round" fields too (see
-  // roundtimer.js). Hypothesis for the FFA win/lose mystery, needs retest.
+  // A kill drains the victim's team tickets, in every mode: ToXiiC's OnDie() does, and EndGame sends them for FFA too.
   room.tickets[victim.team] -= 1;
 
-  // Ported from OnDeath's trigger point in FreeForAll (checked right where a
-  // kill lands, not just on the tick loop - room.js's roundtimer only ticks
-  // once a second, that's too coarse for "you just won").
+  // Win check right on the kill, as FreeForAll.OnDeath does: the once-a-second round timer is too late.
   if (checkWinCondition(room)) {
     endRound(room, db);
     sendRoomUpdateToLobby(room, true);
   }
-  return { newType: SUB.PLAYER_DEATH, payload: out };
 }
 
-// Unlike ConfirmSpawn, there is no Handlers/Game/Ingame/ConfirmDeath.cs at
-// all in the reference - the opcode exists in GameSubs.cs but was never
-// wired to anything, same "name is real, behavior isn't" gap already seen
-// for clan/GM commands (Fase 14/15). Originally treated as fire-and-forget
-// by analogy with ConfirmSpawn - real capture disagreed: without an echoed
-// reply, the client waited a few seconds after confirming its own death and
-// then quietly left the room on its own, never having requested a respawn.
-// Every other implemented GameSub acks the client's own action before it
-// moves on (READY, WeaponSwitch, BackToLobby...) - this is that same
-// pattern, designed from scratch since the reference has nothing to port.
+// No ConfirmDeath handler in the reference, but the client must get the echo or it leaves the room a few seconds later.
 function handleConfirmDeath(room, player, payload) {
   scheduleAutoRespawn(room, player);
   return { payload, selfTarget: true };
 }
 
-// Safety net, not a ported behavior - but the original 5000ms threshold was
-// a misdiagnosis: a live test (3 real TDM deaths, no override active) showed
-// the client sending its own explicit Spawn every single time, spontaneously,
-// ~19s after ConfirmDeath (18.9s/19.4s/19.5s across the three) - not "stuck",
-// just slower than we assumed. The 5s timer was firing on *every* death,
-// silently replacing the client's own correct, fresh, real spawn-point choice
-// with a stale one frozen from the match's first spawn - this is what made
-// the TDM spawn-point investigation look unsolvable for so long (see
-// nextSpawnSlot's comment and gm.js's /spawnfields/spawncycle): we were never
-// actually observing the real client's behavior. 25s gives a safety margin
-// above the observed ~19s without still routinely cutting the client off.
+// Safety net: the client asks to respawn ~19 s after its death (live); 25 s leaves it room to do so itself.
 const AUTO_RESPAWN_MS = 25000;
 
 function clearAutoRespawn(player) {
@@ -584,17 +556,10 @@ function scheduleAutoRespawn(room, player) {
 
     player.health = 1000;
     player.alive = true;
-    // TDM never sends an explicit Spawn request after the first one of the
-    // match in practice - every respawn observed live went through this
-    // timer instead (see nextSpawnSlot's comment for the now-closed
-    // spawn-point index investigation this timer was also used for).
+    player.vehicle = null;
+  player.vehicle = null;
     const slot = nextSpawnSlot(room);
-    // Reuse the client's own last real Spawn payload as the base instead of
-    // an all-zero one: whatever lives in fields 0-6 (never decoded - team
-    // and/or class selection, going by the symptom this fixed) is something
-    // the client picked, not something we can safely default to 0 - a
-    // synthetic all-zero payload was observed spawning team 1 players at
-    // team 0's flag every time this timer fired.
+    // The client's own last Spawn payload: fields 0-6 are not decoded, and zeros spawned team 1 at team 0's flag.
     const payload = player.lastSpawnPayload ? [...player.lastSpawnPayload] : padded([], 10);
     payload[7] = slot;
     payload[8] = slot;
@@ -666,9 +631,18 @@ function bleed(room, db) {
     suicideDeath(p, u, db);
     broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SUICIDE, 0, 1, p.slot, 0, 0, dmg, 0, dmg, 0]);
   }
-  if (!changed) return;
+  if (changed) sendRoomHealth(room);
+}
+
+function sendRoomHealth(room) {
   const players = [...room.players.values()];
-  broadcastPacket(roomSockets(room), XOR.external, ROOM_HEALTH, [players.length, ...players.flatMap((p) => [p.slot, p.health, -1, -1]), 0]);
+  const vehicles = [...(room.vehicles?.values() || [])].sort((a, b) => a.id - b.id);
+  broadcastPacket(roomSockets(room), XOR.external, ROOM_HEALTH, [
+    players.length,
+    ...players.flatMap((p) => [p.slot, p.health, p.vehicle?.id ?? -1, p.vehicle?.seat ?? -1]),
+    vehicles.length,
+    ...vehicles.map((v) => v.health),
+  ]);
 }
 
 function handleSuicide(room, player, payload, u, db) {
@@ -685,11 +659,18 @@ function handleSuicide(room, player, payload, u, db) {
 // zone), reported by the client itself. payload[2] entity type (1 = player, 0 = vehicle), [5] damage. A lethal hit is
 // broadcast as a Suicide (157) with the slot in [2], like the reference. Vehicle damage is skipped: no vehicles yet.
 function handleEnvironmentDamage(room, player, payload, u, db) {
-  if (room.state !== 2 || !player.alive || Number(payload[2]) !== 1) return null;
+  record({ e: 'env', slot: player.slot, p: payload }); // dataset only (WR_RECORD)
+  if (room.state !== 2 || !player.alive) return null;
+  if (Number(payload[2]) !== 1) return vehicleEnvironmentDamage(room, player, payload, db);
   fallDamaged(u);
   const damage = Number(payload[5]);
   if (!(damage > 0)) return null;
 
+  const driver = Number(payload[3]) === SHOCK ? runOverDriver(room, player, u) : null;
+  if (driver && room.mode !== FFA_MODE && driver.team === player.team) {
+    sendRoomHealth(room); // no friendly fire: the victim's own client already took the hit, put its health back
+    return null;
+  }
   const out = [...payload];
   out[7] = damage;
   if (player.health > damage) {
@@ -697,10 +678,49 @@ function handleEnvironmentDamage(room, player, payload, u, db) {
     out[8] = player.health;
     return { payload: out };
   }
+  if (driver) return runOverKill(room, driver, player, u, db);
   suicideDeath(player, u, db);
   out[2] = player.slot;
   out[8] = 0;
   return { newType: SUB.SUICIDE, payload: out };
+}
+
+// Run over by a vehicle (live, client 22): the VICTIM's client reports its own EnvironmentDamage with [3] = 4 (shock),
+// damage = 12 x the impact speed ([17]), and no attacker. The driver is found from the UDP: a vehicle sends 0x32 frames
+// whose body has x/z in metres at offsets 15/23 (user.vframe); the victim's 0x31 position is in units, 20 per metre.
+// The nearest vehicle within RUNOVER_RANGE of the victim, seen in the last RUNOVER_FRESH_MS, is the culprit; its driver is
+// the lowest seat. Distances live: 9-22 units, 111 once at top speed.
+const SHOCK = 4;
+const UNITS_PER_METRE = 20;
+const RUNOVER_RANGE = 400;
+const RUNOVER_FRESH_MS = 1500;
+function runOverDriver(room, victim, vu) {
+  const now = Date.now();
+  if (!vu.pos || now - vu.pos.t > RUNOVER_FRESH_MS) return null;
+  let best = null;
+  let bestDist = RUNOVER_RANGE;
+  for (const p of room.players.values()) {
+    const f = p !== victim && p.alive && p.vehicle ? users.get(p.sessionId)?.vframe : null;
+    if (!f || now - f.t > RUNOVER_FRESH_MS) continue;
+    const d = Math.hypot(f.x * UNITS_PER_METRE - vu.pos.x, f.z * UNITS_PER_METRE - vu.pos.z);
+    if (d < bestDist) { bestDist = d; best = p; }
+  }
+  if (!best) return null;
+  const v = room.vehicles?.get(best.vehicle.id);
+  return (v && V.occupants(room, v)[0]) || best;
+}
+
+// Lethal run-over: the kill goes to the driver (kill feed with the vehicle's code), laid out like the PlayerDeath a
+// vehicle weapon produces (live: [5] = 4, [7] = 7, [8] = 2 and [17] = 4.0 there; with those zero client 22 ignored the
+// death and the victim kept playing). Sent here, not returned: the header slot must be the driver's.
+function runOverKill(room, driver, victim, vu, db) {
+  const previous = victim.health;
+  victim.health = 0;
+  killPlayer(room, driver, users.get(driver.sessionId) ?? { kills: 0, deaths: 0 }, victim, db, false, false);
+  const death = Array(23).fill(0);
+  Object.assign(death, { 1: 1, 3: victim.slot, 4: driver.slot, 5: 4, 7: 7, 8: 2, 12: 0, 13: previous, 17: '4.0000', 14: vu.pos.x.toFixed(4), 15: vu.pos.h.toFixed(4), 16: vu.pos.z.toFixed(4), 22: room.vehicles?.get(driver.vehicle.id)?.code ?? '' });
+  broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, driver.slot, room.id, 2, SUB.PLAYER_DEATH, ...death]);
+  return null;
 }
 
 // Ported from Handlers/Game/Ingame/PlaceItemOnGround.cs, UseItemsOnGround.cs and Artillery.cs. Positions are the
@@ -780,9 +800,29 @@ function handleArtillery(room, player, payload, u) {
 // Ported from Handlers/Game/Ingame/Heal.cs. payload[2] target slot, [3] 1 = healing tower. Amount by the healer's
 // weapon: medic kits 300/450/600, HP kit 200, adrenaline tops up to 400 (else +100), tower 400. Same team only; the
 // reference's assist counter is not tracked here. Items are matched by code (their numeric ids differ between patches).
+// Drowning (live, client 22): with the breath bar empty the client sends one Heal (101) a second, always
+// [0,0,0,0,1,...] (own slot, no tower flag, payload[4] = 1), and applies no damage itself. Real heals never carry it
+// with a kit in hand. ponytail: a player holding a medic kit while drowning is read as a heal; 250 per tick (25%) was picked by the owner.
+const DROWN_DAMAGE = 250;
+const isDrownTick = (player, payload) =>
+  Number(payload[4]) === 1 && Number(payload[2]) === player.slot && Number(payload[3]) !== 1 &&
+  !(HEAL_KIT[codeById(player.weapon)] || codeById(player.weapon) === 'DS01');
+function drown(room, player, u, db) {
+  player.health -= DROWN_DAMAGE;
+  if (player.health > 0) {
+    sendRoomHealth(room);
+    return null;
+  }
+  player.health = 0;
+  suicideDeath(player, u, db);
+  sendRoomHealth(room);
+  broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, player.slot, room.id, 2, SUB.SUICIDE, 0, 1, player.slot, 0, 0, DROWN_DAMAGE, 0, DROWN_DAMAGE, 0]);
+  return null;
+}
 const HEAL_KIT = { DQ01: 300, DQ02: 450, DQ03: 600, DS10: 200 };
-function handleHeal(room, player, payload) {
+function handleHeal(room, player, payload, u, db) {
   if (room.state !== 2 || !player.alive) return null;
+  if (isDrownTick(player, payload)) return drown(room, player, u, db);
   let target = [...room.players.values()].find((p) => p.slot === Number(payload[2]));
   if (!target || target.health >= 1000 || target.team !== player.team) return null;
   if (room.mode === FFA_MODE) target = player;
@@ -843,7 +883,7 @@ function handleScoreboardRequest(socket) {
   const [scoreA, scoreB] = scoreboardValues(room);
   const players = [...room.players.values()];
   const fields = [1, 0, 0, scoreA, scoreB, players.length];
-  for (const p of players) fields.push(p.slot, p.kills, p.deaths, 0, p.kills, 0);
+  for (const p of players) fields.push(p.slot, p.kills, p.deaths, p.flags || 0, p.kills + (p.flagPoints || 0), 0);
   socket.sendPacket(SCOREBOARD, fields);
 }
 
@@ -856,6 +896,222 @@ function handleRoundEndConfirm(room, player) {
   if (room.state !== 2) return null;
   player.roundWait = false;
   return null;
+}
+
+// --- Vehicles (UO/BG). Payload layouts: ToXiiC's G1 handlers (its block n = payload[n - 4]) and one real client-22
+// EnterVehicle ([0, 0, 26, 0 x7]); the Chapter-1 reference's checks. The client drives, aims and reports hits itself.
+const vehicleOf = (room, id) => room.vehicles?.get(Number(id));
+const canHitTeam = (room, player, team) => team === null || team !== player.team || room.friendlyFire || room.mode === FFA_MODE;
+
+// Damage from the seat the player sits in (payload[9]: 0 main, 1 sub weapon) or, on foot, from artillery (DX01 owners).
+// payload[22] names the attacker's vehicle (Chapter-1) or the weapon itself; anything else is not trusted.
+// targetKind: 0 player, 1 surface, 2 air, 3 ship.
+function vehicleWeaponDamage(room, player, u, payload, targetKind) {
+  const named = String(payload[22] || '').toUpperCase();
+  const pv = player.vehicle && vehicleOf(room, player.vehicle.id);
+  if (pv) {
+    const seat = pv.seats[player.vehicle.seat];
+    const code = Number(payload[9]) === 1 ? seat?.sub : seat?.main;
+    const w = code && V.getWeapon(code);
+    if (!w || pv.health <= 0 || (named !== pv.code && named !== code)) return null;
+    return V.damageOf(w.damage, w.vs[targetKind] ?? 0, V.radiusOf(payload));
+  }
+  const art = V.getWeapon(named);
+  if (!art || !ownsCode(u, 'DX01')) return null;
+  return V.damageOf(art.damage, art.vs[targetKind] ?? 0, V.radiusOf(payload));
+}
+
+function handleEnterVehicle(room, player, payload) {
+  const v = vehicleOf(room, payload[2]);
+  if (room.state !== 2 || !player.alive || player.vehicle || !v || v.health <= 0) return null;
+  const team = V.vehicleTeam(room, v);
+  if (team !== null && team !== player.team) return null;
+  const seat = v.seats.find((s) => !V.occupant(room, v, s));
+  if (!seat) return null;
+  seat.player = player;
+  player.vehicle = { id: v.id, seat: seat.id };
+  const out = padded(payload, 10);
+  out[2] = v.id;
+  out[3] = seat.id;
+  out[4] = v.health;
+  out[5] = v.maxHealth;
+  [out[6], out[7], out[8], out[9]] = seat.ammo;
+  return { payload: out };
+}
+
+// The client reports its ammo when it leaves a seat ([4..7]); the next one to sit there gets it back.
+const keepAmmo = (seat, payload) => { seat.ammo = [4, 5, 6, 7].map((i) => Number(payload[i]) || 0); };
+
+function handleChangeSeat(room, player, payload) {
+  const v = vehicleOf(room, payload[2]);
+  if (room.state !== 2 || !player.alive || !v || player.vehicle?.id !== v.id) return null;
+  const from = v.seats[player.vehicle.seat];
+  const to = v.seats[Number(payload[3])];
+  if (!to || to === from || V.occupant(room, v, to)) return null;
+  keepAmmo(from, payload);
+  from.player = null;
+  to.player = player;
+  player.vehicle = { id: v.id, seat: to.id };
+  const out = padded(payload, 9);
+  out[3] = to.id;
+  out[4] = from.id;
+  [out[5], out[6], out[7], out[8]] = to.ammo;
+  return { payload: out };
+}
+
+function handleLeaveVehicle(room, player, payload) {
+  const v = vehicleOf(room, payload[2]);
+  if (room.state !== 2 || !v || player.vehicle?.id !== v.id) return null;
+  const seat = v.seats[player.vehicle.seat];
+  keepAmmo(seat, payload);
+  seat.player = null;
+  player.vehicle = null;
+  const out = padded(payload, 4);
+  out[3] = seat.id;
+  return { payload: out };
+}
+
+// Repair: spanner DR01 10%, pipe wrench DR02 15%, repair tower ([3] = 1) 20% of the vehicle's health; one every 2 s.
+const REPAIR_RATE = { DR01: 0.1, DR02: 0.15 };
+function handleRepair(room, player, payload) {
+  const v = vehicleOf(room, payload[2]);
+  if (room.state !== 2 || !player.alive || !v || v.health <= 0 || v.health >= v.maxHealth) return null;
+  const team = V.vehicleTeam(room, v);
+  if (team !== null && team !== player.team) return null;
+  const now = Date.now();
+  if (now - (player.repairAt || 0) < 2000) return null;
+  const rate = Number(payload[3]) === 1 ? 0.2 : REPAIR_RATE[codeById(player.weapon)];
+  if (!rate) return null;
+  player.repairAt = now;
+  v.health = Math.min(v.maxHealth, v.health + Math.round(v.maxHealth * rate));
+  const out = padded(payload, 5);
+  out[3] = v.health;
+  out[4] = v.maxHealth;
+  return { payload: out };
+}
+
+// ObjectDamage: [2] 1 = personal weapon / 0 = vehicle weapon or artillery, [3] vehicle id, [9] main/sub, [10]/[11]
+// radius, [22] weapon. A destroyed vehicle kills whoever is inside and comes back after its spawn interval.
+function handleObjectDamage(room, player, payload, u, db) {
+  const v = vehicleOf(room, payload[3]);
+  if (room.state !== 2 || !player.alive || payload.length !== 23 || !v || v.health <= 0) return null;
+  if (!canHitTeam(room, player, V.vehicleTeam(room, v))) return null;
+  const weapon = String(payload[22] || '').toUpperCase();
+  let damage;
+  if (Number(payload[2]) === 1) {
+    if (!u.equipment?.[player.class]?.includes(weapon) || isTainted(u)) return null;
+    damage = V.damageOf(getItem(weapon)?.power || 0, getItem(weapon)?.vs[v.kind] ?? 0, V.radiusOf(payload));
+  } else damage = vehicleWeaponDamage(room, player, u, payload, v.kind);
+  if (!damage) return null;
+
+  const previous = v.health;
+  v.health = Math.max(0, v.health - damage);
+  const out = [...payload];
+  out[4] = player.slot;
+  out[12] = v.health;
+  out[13] = previous;
+  if (v.health > 0) return { payload: out };
+
+  const sockets = roomSockets(room);
+  const team = V.vehicleTeam(room, v);
+  for (const victim of V.occupants(room, v)) {
+    if (room.state !== 2) break;
+    const ff = room.mode !== FFA_MODE && victim.team === player.team;
+    const hp = victim.health;
+    victim.health = 0;
+    killPlayer(room, player, u, victim, db, false, ff);
+    const death = [...out];
+    death[2] = 1;
+    death[3] = victim.slot;
+    death[12] = 0;
+    death[13] = hp;
+    broadcastPacket(sockets, XOR.external, GAME_PACKET, [1, player.slot, room.id, 2, SUB.PLAYER_DEATH, ...death]);
+  }
+  if (team !== player.team) {
+    db.query('UPDATE user_details SET vehicles_destroyed = vehicles_destroyed + 1 WHERE id = ?', [player.userId]).catch((err) =>
+      console.error('ObjectDamage: failed to persist vehicles_destroyed:', err.message)
+    );
+  }
+  explodeVehicle(room, v, player.slot);
+  return null;
+}
+
+// ToXiiC's SP_RoomVehicleExplode / SP_RoomRespawnVehicle, without the Nexon-only field.
+function explodeVehicle(room, v, bySlot) {
+  broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, bySlot, room.id, 2, SUB.OBJECT_DESTROY,
+    0, 1, 0, v.id, bySlot, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'FFFF']);
+  v.respawnTimer = setTimeout(() => {
+    v.respawnTimer = null;
+    if (room.state !== 2 || room.vehicles?.get(v.id) !== v) return;
+    V.resetVehicle(v);
+    broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, -1, room.id, 2, SUB.VEHICLE_SPAWN,
+      0, 1, v.id, 0, 0, 0, 20, 1, 0, 0, 1200000, -1036745, 1200000, '0.0000', '0.0000', '0.0000', '0.0000', '0.0000', '0.0000', 0, 0, 'DV01']);
+  }, v.spawnMs);
+}
+
+// Environment damage to a vehicle (ToXiiC WorldDamage, [2] != 1), reported by someone inside it: [4] vehicle id,
+// [5]/[6] damage percent of max health (integer division, as ToXiiC), [6] = 1 sunk in water: the client repeats that
+// packet every second while under water, and ToXiiC's flat 60% a packet blew a bike up in two seconds (live), so water
+// is by vehicle (owner's design): ships ignore it; aircraft, tanks and trucks (hard to get out of) are destroyed at
+// once, bikes and cars too; anything else (fixed guns) 5% a tick. The crew always dies
+// with the vehicle: a rider kept alive stays "seated" in the client, which stops sending frames and is put back on the
+// seat when the vehicle respawns (live; a server-made 202 is ignored). Classes by catalog code: EC01 bike,
+// ED01-ED09 cars and truck, EE/EF/EG/EI tanks.
+const WATER_PCT = 5;
+const INSTANT = /^(EC01|ED0\d|E[EFGI]\d\d)$/;
+function vehicleEnvironmentDamage(room, player, payload, db) {
+  const v = vehicleOf(room, payload[4]);
+  const per = Number(payload[6]);
+  if (!v || v.health <= 0 || player.vehicle?.id !== v.id || !(per > 0)) return null;
+  const sunk = per === 1;
+  if (sunk && v.kind === 3) return null;
+  let pct = Math.trunc(Number(payload[5]) / per);
+  if (sunk) pct = v.kind === 2 || INSTANT.test(v.code) ? 100 : WATER_PCT;
+  if (!(pct > 0)) return null;
+  const damage = Math.ceil((v.maxHealth * pct) / 100);
+  v.health = Math.max(0, v.health - damage);
+  const out = padded(payload, 9);
+  out[5] = damage;
+  out[7] = damage;
+  out[8] = v.health;
+  if (v.health > 0) return { payload: out };
+  for (const p of V.occupants(room, v)) {
+    suicideDeath(p, users.get(p.sessionId) ?? { deaths: 0 }, db); // dies even if its session is already gone
+    broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SUICIDE, 0, 1, p.slot, 0, 0, 0, 0, 0, 0]);
+  }
+  explodeVehicle(room, v, player.slot);
+  return null;
+}
+
+// Ported from Handlers/Game/Ingame/Flag.cs (client 22 live: the client stands on a flag and sends 156 with the flag
+// index at payload[2], again every ~10 s while it gets no answer). A neutral flag goes to the taker's team, an enemy
+// flag goes neutral first (so taking one takes two rounds of the 10 s tick), your own is ignored. The two team spawn
+// flags too, except in Conquest once the match is 5 minutes old (Chapter-1 Conquest.cs). Reply to the whole room: [2]
+// flag, [3] new state (-1 neutral, 0/1 team), [4] old state, [5] flag again. A first capture of a neutral flag is worth
+// 3 points (FLAG_POINTS, at most 30 flags a match, they count like kills in the end-of-match xp/money). What a flag
+// does to the score is Conquest's tick (roundtimer.js); a team that loses its last flag loses the match.
+const SPAWN_FLAG_LOCK_MS = 300000;
+const FLAG_POINTS = 3;
+const MAX_FLAGS = 30;
+function handleFlag(room, player, payload, u, db) {
+  const map = getMap(room.map);
+  const id = Number(payload[2]);
+  if (room.state !== 2 || !player.alive || !room.flags || !map || !(id >= 0 && id < room.flags.length)) return null;
+  if (map.spawnFlags.includes(id) && !(room.mode === CONQUEST_MODE && room.upTick >= SPAWN_FLAG_LOCK_MS)) return null;
+  const old = room.flags[id];
+  if (old === player.team) return null;
+  room.flags[id] = old === -1 ? player.team : -1;
+  if (old === -1 && (player.flags = (player.flags || 0) + 1) <= MAX_FLAGS) player.flagPoints = (player.flagPoints || 0) + FLAG_POINTS;
+  if (db && room.mode === CONQUEST_MODE && checkWinCondition(room)) {
+    endRound(room, db);
+    sendRoomUpdateToLobby(room, true);
+  }
+  const out = padded(payload, 8);
+  out[2] = id;
+  out[3] = room.flags[id];
+  out[4] = old;
+  out[5] = id;
+  return { payload: out };
 }
 
 const HANDLERS = {
@@ -872,6 +1128,7 @@ const HANDLERS = {
   [SUB.PING_LIMIT]: settingHandler('pingLimit'),
   [SUB.GET_MISSION]: handleGetMission,
   [SUB.SPAWN]: handleSpawn,
+  [SUB.FLAG]: handleFlag,
   [SUB.CONFIRM_SPAWN]: handleConfirmSpawn,
   [SUB.PLAYER_DAMAGE]: handlePlayerDamage,
   [SUB.CONFIRM_DEATH]: handleConfirmDeath,
@@ -885,6 +1142,11 @@ const HANDLERS = {
   [SUB.ARTILLERY]: handleArtillery,
   [SUB.ENVIRONMENT_DAMAGE]: handleEnvironmentDamage,
   [SUB.ROUND_END_CONFIRM]: handleRoundEndConfirm,
+  [SUB.ENTER_VEHICLE]: handleEnterVehicle,
+  [SUB.CHANGE_SEAT]: handleChangeSeat,
+  [SUB.LEAVE_VEHICLE]: handleLeaveVehicle,
+  [SUB.REPAIR]: handleRepair,
+  [SUB.OBJECT_DAMAGE]: handleObjectDamage,
 };
 
 // Ported from Game/Networking/GameDataHandler.cs' shared envelope: every
@@ -950,4 +1212,4 @@ function handleGamePacket(socket, pkt, db) {
   if (result.checkAutoStart) tryAutoStart(room, db);
 }
 
-module.exports = { bleed, handleGamePacket, GAME_PACKET, handleScoreboardRequest, SCOREBOARD, HANDLERS, SUB };
+module.exports = { sendRoomHealth, bleed, handleGamePacket, GAME_PACKET, handleScoreboardRequest, SCOREBOARD, HANDLERS, SUB };

@@ -73,6 +73,39 @@ const { users } = require('../game/state');
   bled.health = 4;
   for (let i = 0; i < 10; i++) bleed(br, noDb);
   assert.deepStrictEqual([bled.alive, bled.health, bled.deaths], [false, 0, 1], 'bled out');
-  console.log('OK: heal + environment damage + ground items + artillery + bleeding');
+  // Flags (Emblem: 5 flags, spawn flags 0 and 1): neutral -> taker's team, enemy -> neutral, own and spawn flags ignored
+  const { loadMaps } = require('../game/maps');
+  await loadMaps(db);
+  const fr = { ...room(), map: 2, flags: [0, 1, -1, -1, -1], tickets: [30, 30] }; const f0 = mk(6, 0), f1 = mk(7, 1); fr.players.set(6, f0); fr.players.set(7, f1);
+  out = HANDLERS[SUB.FLAG](fr, f0, [0, 0, 2, 0, 0, 0, 0, 0], u, noDb);
+  assert.deepStrictEqual([fr.flags[2], out.payload[2], out.payload[3], out.payload[4]], [0, 2, 0, -1]);
+  assert.strictEqual(HANDLERS[SUB.FLAG](fr, f0, [0, 0, 2], u, noDb), null, 'own flag ignored');
+  assert.strictEqual(HANDLERS[SUB.FLAG](fr, f1, [0, 0, 1], u, noDb), null, 'spawn flag ignored');
+  HANDLERS[SUB.FLAG](fr, f1, [0, 0, 2], u, noDb); assert.strictEqual(fr.flags[2], -1, 'enemy flag goes neutral first');
+  assert.deepStrictEqual([f0.flagPoints, f1.flagPoints], [3, undefined], '3 points for a first capture only');
+  // Conquest: tickets fall 2 a second, slowed by the flags held; a death takes 1; the enemy base opens after 5 minutes
+  const { tickConquest, checkWinCondition } = require('../game/roundtimer');
+  const cq = { ...fr, mode: 3, flags: [0, 1, 0, 0, -1], tickets: [999, 999], upTick: 0, slow: [0, 0] };
+  tickConquest(cq); assert.deepStrictEqual(cq.tickets, [997, 997], 'first second: both drop');
+  tickConquest(cq); tickConquest(cq); tickConquest(cq); // team 0 holds 3 flags -> a drop every 4 s, team 1 holds 1 -> every 2 s
+  assert.deepStrictEqual(cq.tickets, [997, 995], 'flags slow the drain');
+  assert.strictEqual(checkWinCondition(cq), false);
+  assert.strictEqual(HANDLERS[SUB.FLAG](cq, f1, [0, 0, 0], u, noDb), null, 'enemy base locked for 5 minutes');
+  cq.upTick = 300000; cq.flags = [0, 1, -1, -1, -1];
+  out = HANDLERS[SUB.FLAG](cq, f1, [0, 0, 0], u, noDb); assert.strictEqual(cq.flags[0], -1, 'enemy base neutralised after 5 minutes');
+  assert.strictEqual(cq.state, 1, 'the capture ended the match'); cq.state = 2;
+  assert.strictEqual(checkWinCondition(cq), true, 'a team without flags loses');
+  cq.flags = [0, 1, -1, -1, -1]; cq.tickets = [0, 5]; assert.strictEqual(checkWinCondition(cq), true, 'a pool at 0 ends it');
+  // GM room commands act on the match the GM stands in
+  const { getChannel } = require('../game/state');
+  const { handleGmCommand } = require('../game/gm');
+  const gr = { ...fr, id: 77, tickets: [30, 30], flags: [0, 1, -1, -1, -1], master: 6 }; getChannel(3).rooms.set(77, gr);
+  const replies = []; const gs = { user: { channel: 3, roomId: 77, sessionId: 1, displayname: 'gm' }, sendPacket: (id, f) => replies.push(f[6]) };
+  handleGmCommand(gs, noDb, '/tickets 4'); assert.deepStrictEqual(gr.tickets, [4, 4]);
+  handleGmCommand(gs, noDb, '/tickets 9 2'); assert.deepStrictEqual(gr.tickets, [9, 2]);
+  handleGmCommand(gs, noDb, '/flag 3 1'); assert.strictEqual(gr.flags[3], 1);
+  handleGmCommand(gs, noDb, '/flag 9 1'); assert.strictEqual(gr.flags[3], 1, 'bad flag index refused');
+  getChannel(3).rooms.delete(77);
+  console.log('OK: heal + environment damage + ground items + artillery + bleeding + flags');
   await db.end();
 })().catch((e) => { console.error(e); process.exit(1); });
