@@ -285,9 +285,12 @@ function handleGetMission(room, player, payload) {
   // StartMission reply.
   const sock = users.get(player.sessionId)?.socket;
   const spawned = [...room.players.values()].filter((p) => p !== player && p.alive && p.lastSpawnPayload);
-  if (sock && spawned.length) {
+  const taken = (room.flags || []).map((st, i) => [i, st]).filter(([i, st]) => st !== -1 && !getMap(room.map)?.spawnFlags.includes(i));
+  if (sock && (spawned.length || taken.length)) {
     setTimeout(() => {
       for (const p of spawned) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SPAWN, ...p.lastSpawnPayload]);
+      // the flags already taken (a 156 sent while loading is dropped as well)
+      for (const [i, st] of taken) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, player.slot, room.id, 2, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]);
       // and whoever is already in a vehicle: the 200 it was sent while loading is dropped too (the bike showed no rider)
       for (const p of spawned) {
         const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
