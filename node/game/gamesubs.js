@@ -49,6 +49,7 @@ const SUB = {
   AUTO_START: 62,
   PING_LIMIT: 59,
   SPAWN: 150,
+  FLAG: 156,
   GET_MISSION: 402,
   START_MISSION: 403,
   PLAYER_DAMAGE: 103,
@@ -1066,6 +1067,28 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
   return null;
 }
 
+// Ported from Handlers/Game/Ingame/Flag.cs (client 22 live: the client stands on a flag and sends 156 with the flag
+// index at payload[2], again every ~10 s while it gets no answer). A neutral flag goes to the taker's team, an enemy
+// flag goes neutral first (so taking one takes two rounds of the 10 s tick), your own is ignored, so are the two team
+// spawn flags. Reply to the whole room: [2] flag, [3] new state (-1 neutral, 0/1 team), [4] old state, [5] flag again.
+// ponytail: the reference also gives 3 points for a first capture and, after round 2, takes a point from the other
+// team; neither is done here until the client's reaction is seen.
+function handleFlag(room, player, payload) {
+  const map = getMap(room.map);
+  const id = Number(payload[2]);
+  if (room.state !== 2 || !player.alive || !room.flags || !map || !(id >= 0 && id < room.flags.length)) return null;
+  if (map.spawnFlags.includes(id)) return null;
+  const old = room.flags[id];
+  if (old === player.team) return null;
+  room.flags[id] = old === -1 ? player.team : -1;
+  const out = padded(payload, 8);
+  out[2] = id;
+  out[3] = room.flags[id];
+  out[4] = old;
+  out[5] = id;
+  return { payload: out };
+}
+
 const HANDLERS = {
   [VOTE_KICK]: handleVoteKick,
   [SUB.READY]: handleReady,
@@ -1080,6 +1103,7 @@ const HANDLERS = {
   [SUB.PING_LIMIT]: settingHandler('pingLimit'),
   [SUB.GET_MISSION]: handleGetMission,
   [SUB.SPAWN]: handleSpawn,
+  [SUB.FLAG]: handleFlag,
   [SUB.CONFIRM_SPAWN]: handleConfirmSpawn,
   [SUB.PLAYER_DAMAGE]: handlePlayerDamage,
   [SUB.CONFIRM_DEATH]: handleConfirmDeath,

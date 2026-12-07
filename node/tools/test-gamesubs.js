@@ -73,6 +73,15 @@ const { users } = require('../game/state');
   bled.health = 4;
   for (let i = 0; i < 10; i++) bleed(br, noDb);
   assert.deepStrictEqual([bled.alive, bled.health, bled.deaths], [false, 0, 1], 'bled out');
-  console.log('OK: heal + environment damage + ground items + artillery + bleeding');
+  // Flags (Emblem: 5 flags, spawn flags 0 and 1): neutral -> taker's team, enemy -> neutral, own and spawn flags ignored
+  const { loadMaps } = require('../game/maps');
+  await loadMaps(db);
+  const fr = { ...room(), map: 2, flags: [0, 1, -1, -1, -1] }; const f0 = mk(6, 0), f1 = mk(7, 1);
+  out = HANDLERS[SUB.FLAG](fr, f0, [0, 0, 2, 0, 0, 0, 0, 0], u, noDb);
+  assert.deepStrictEqual([fr.flags[2], out.payload[2], out.payload[3], out.payload[4]], [0, 2, 0, -1]);
+  assert.strictEqual(HANDLERS[SUB.FLAG](fr, f0, [0, 0, 2], u, noDb), null, 'own flag ignored');
+  assert.strictEqual(HANDLERS[SUB.FLAG](fr, f1, [0, 0, 1], u, noDb), null, 'spawn flag ignored');
+  HANDLERS[SUB.FLAG](fr, f1, [0, 0, 2], u, noDb); assert.strictEqual(fr.flags[2], -1, 'enemy flag goes neutral first');
+  console.log('OK: heal + environment damage + ground items + artillery + bleeding + flags');
   await db.end();
 })().catch((e) => { console.error(e); process.exit(1); });
