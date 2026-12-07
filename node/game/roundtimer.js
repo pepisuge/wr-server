@@ -10,6 +10,21 @@ const END_GAME = 0x7560;
 // Game/Enums/Mode.cs - only the three modes actually implemented here.
 const EXPLOSIVE_MODE = 0;
 const TDM_MODE = 2;
+const CONQUEST_MODE = 3;
+const ticketMode = (room) => room.mode === TDM_MODE || room.mode === CONQUEST_MODE; // both play on a ticket pool per team
+
+// Chapter-1 Modes/Conquest.cs (client 22 offers it on maps with flags, Urban Ops / Battle Group): each team's pool starts
+// at 999 and loses 2 a second, slowed down by the flags it holds (one drop every flags+1 seconds); a death takes 1.
+const flagCount = (room, team) => (room.flags || []).filter((f) => f === team).length;
+function tickConquest(room) {
+  room.slow ||= [0, 0];
+  for (const t of [0, 1]) {
+    if (room.slow[t] === 0) {
+      room.tickets[t] = Math.max(0, room.tickets[t] - 2);
+      room.slow[t] = flagCount(room, t);
+    } else room.slow[t] -= 1;
+  }
+}
 
 function countAlive(room, team) {
   return [...room.players.values()].filter((p) => p.team === team && p.alive).length;
@@ -31,7 +46,7 @@ function leaderKills(room) {
 // team. Shared by GameTick's live HUD value and the on-demand Scoreboard
 // packet (gamesubs.js) so they can never disagree.
 function scoreboardValues(room) {
-  if (room.mode === TDM_MODE) return [room.tickets[0], room.tickets[1]];
+  if (ticketMode(room)) return [room.tickets[0], room.tickets[1]];
   if (room.mode === EXPLOSIVE_MODE) return [countAlive(room, 0), countAlive(room, 1)];
   return [maxKills(room), leaderKills(room)];
 }
@@ -73,10 +88,17 @@ function startRoundTimer(room, db) {
 
     room.upTick += 1000;
     room.downTick -= 1000;
+    if (room.mode === CONQUEST_MODE) {
+      tickConquest(room);
+      if (checkWinCondition(room)) {
+        endRound(room, db);
+        return;
+      }
+    }
     const [scoreA, scoreB] = scoreboardValues(room);
     // ToXiiC-Core's RoomThread: TDM/Conquest send AliveDerb/AliveNIU here;
     // FFA leaves DerbRounds/NIURounds, never touched in that mode - stays 0/0.
-    const [tickA, tickB] = room.mode === TDM_MODE ? [countAlive(room, 0), countAlive(room, 1)] : [0, 0];
+    const [tickA, tickB] = ticketMode(room) ? [countAlive(room, 0), countAlive(room, 1)] : [0, 0];
     broadcastPacket(sockets, XOR.external, GAME_TICK, [room.upTick, room.downTick, tickA, tickB, scoreA, scoreB, 2, 0, 30]);
     if (room.downTick <= 0) endRound(room, db);
   }, 1000);
@@ -97,8 +119,9 @@ function checkWinCondition(room) {
   if (room.state !== 2) return false;
   if (room.mode === EXPLOSIVE_MODE) return false; // round/match end is tick-polled (tickExplosive), not kill-event-triggered - OnDeath is a no-op in the reference
 
-  if (room.mode === TDM_MODE) {
+  if (ticketMode(room)) {
     if (room.tickets[0] <= 0 || room.tickets[1] <= 0) return true;
+    if (room.mode === CONQUEST_MODE && room.flags && (!flagCount(room, 0) || !flagCount(room, 1))) return true; // a team lost its last flag
     const teamsPresent = new Set([...room.players.values()].map((p) => p.team));
     return teamsPresent.size < 2; // one side has no players left
   }
@@ -154,10 +177,10 @@ function settleWar(room, db, players, teamKills) {
   let score;
   if (!present[0] || !present[1]) score = present.map(Number);
   else if (room.mode === EXPLOSIVE_MODE) score = room.teamRounds;
-  else if (room.mode === TDM_MODE) score = room.tickets;
+  else if (ticketMode(room)) score = room.tickets;
   else score = teamKills;
   const winner = score[0] === score[1] ? null : score[0] > score[1] ? room.clan1 : room.clan2;
   require('./clan').recordWar(db, room.clan1, room.clan2, winner);
 }
 
-module.exports = { settleWar, startRoundTimer, stopRoundTimer, checkWinCondition, endRound, scoreboardValues };
+module.exports = { tickConquest, flagCount, settleWar, startRoundTimer, stopRoundTimer, checkWinCondition, endRound, scoreboardValues };
