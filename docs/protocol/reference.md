@@ -144,13 +144,13 @@ Envelope: `[sender slot, room id, unidentified field, subtype, ...payload]`.
 
 Good places to contribute:
 
-- **vehicles** and artillery (`ObjectDamage`).
-- Item **renewal**, premium `cash` currency, `UseItem`/`RemoveItem` (stamina, HP kit effects).
+- **Vehicles**: client 22 ignores a server-made `LeaveVehicle` (202), so a rider cannot leave a destroyed vehicle alive (its 153/202 handlers are not decompiled yet).
+- **Conquest**: the tick's countdown fields (`type`, `ConquestCountdown`); Total War needs a Siege War map that client 22 does not have.
+- Premium `cash` currency.
 - **Damage falloff by distance**: no distance field identified in `PlayerDamage`.
-- **Invisible scripted player** ([UDP](udp#open-problem-the-invisible-fake-player)).
 - **Scoreboard assist column**: computed by the client, not drivable.
 - **UDP movement offset 33**: unknown.
 - **Invite sentinel edge case**: `roomId=0` is ambiguous while room 0 exists.
 - **Chat receive limit**: only the input limit (55) is known.
-- **Clan war** results persistence and a real client trigger; **clan chat** log (`chat_private_clan`).
-- **Not verified live**: clans with the real client UI, a real client against the Docker stack (CI only checks that it boots and registers), `AmmoRecharge`, `Suicide`.
+- **Clan chat** log (`chat_private_clan`).
+- **Not verified live**: clans with the real client UI, clan war accept/decline, the Conquest base lock and end of match, a real client against the Docker stack (CI only checks that it boots and registers), `AmmoRecharge`, `Suicide`.
