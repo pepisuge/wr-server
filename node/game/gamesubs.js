@@ -49,6 +49,7 @@ const SUB = {
   AUTO_START: 62,
   PING_LIMIT: 59,
   SPAWN: 150,
+  FLAG: 156,
   GET_MISSION: 402,
   START_MISSION: 403,
   PLAYER_DAMAGE: 103,
@@ -265,6 +266,34 @@ function handleUserLimit(room, player, payload) {
   return { payload: out, updateLobby: true };
 }
 
+// Late-loader snapshot. Client 22 drops any game packet that reaches it before its map has loaded (a slow loader, a phone
+// under Winlator, live), so whatever happened meanwhile is replayed to it alone once it asks for the state (402), 300 ms
+// after the StartMission reply. Every piece of match state a newcomer must see gets ONE entry here: (room, asker) ->
+// [[senderSlot, sub, ...payload]] - the packets that would have told it. A new feature or mode adds its entry, nothing else.
+const SNAPSHOT = [
+  // players already in: their last Spawn (carries the class)
+  (room, me) => alive(room, me).map((p) => [p.slot, SUB.SPAWN, ...p.lastSpawnPayload]),
+  // flags already taken (not the two spawn anchors)
+  (room, me) => (room.flags || []).flatMap((st, i) =>
+    st === -1 || getMap(room.map)?.spawnFlags.includes(i) ? [] : [[me.slot, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]]),
+  // players already in a vehicle: the seat (the bike showed no rider)
+  (room, me) => alive(room, me).flatMap((p) => {
+    const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
+    return v ? [[p.slot, SUB.ENTER_VEHICLE, 0, 0, v.id, v.seats[p.vehicle.seat].id, v.health, v.maxHealth, ...v.seats[p.vehicle.seat].ammo]] : [];
+  }),
+];
+const alive = (room, me) => [...room.players.values()].filter((p) => p !== me && p.alive && p.lastSpawnPayload);
+
+function sendSnapshot(room, player) {
+  const sock = users.get(player.sessionId)?.socket;
+  if (!sock) return;
+  const packets = SNAPSHOT.flatMap((f) => f(room, player));
+  if (!packets.length) return;
+  setTimeout(() => {
+    for (const [slot, sub, ...fields] of packets) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, slot, room.id, 2, sub, ...fields]);
+  }, 300);
+}
+
 // Ported from Game/Handlers/Game/Ingame/Setup.cs. The reference's own
 // comments read "Set(2, 3); // ?" - these four values are magic constants
 // nobody fully documented even in the original, so they're copied as-is
@@ -278,24 +307,7 @@ function handleGetMission(room, player, payload) {
   out[3] = 500;
   out[4] = 0;
   out[5] = 1;
-  // Client 22 drops a Spawn (150) that arrives before its map has loaded (the fake client's note on FUN_004e37b0), so a
-  // slow loader (a phone, live) never saw the players who spawned meanwhile and kept them as Engineers. Now that it asks
-  // for the snapshot (402), replay their last Spawn (and the seat of those already in a vehicle) to it alone, after the
-  // StartMission reply.
-  const sock = users.get(player.sessionId)?.socket;
-  const spawned = [...room.players.values()].filter((p) => p !== player && p.alive && p.lastSpawnPayload);
-  if (sock && spawned.length) {
-    setTimeout(() => {
-      for (const p of spawned) broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.SPAWN, ...p.lastSpawnPayload]);
-      // and whoever is already in a vehicle: the 200 it was sent while loading is dropped too (the bike showed no rider)
-      for (const p of spawned) {
-        const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
-        if (!v || !p.alive) continue;
-        const seat = v.seats[p.vehicle.seat];
-        broadcastPacket([sock], XOR.external, GAME_PACKET, [1, p.slot, room.id, 2, SUB.ENTER_VEHICLE, 0, 0, v.id, seat.id, v.health, v.maxHealth, ...seat.ammo]);
-      }
-    }, 300);
-  }
+  sendSnapshot(room, player);
   return { newType: SUB.START_MISSION, payload: out, selfTarget: true };
 }
 
@@ -866,7 +878,7 @@ function handleScoreboardRequest(socket) {
   const [scoreA, scoreB] = scoreboardValues(room);
   const players = [...room.players.values()];
   const fields = [1, 0, 0, scoreA, scoreB, players.length];
-  for (const p of players) fields.push(p.slot, p.kills, p.deaths, 0, p.kills, 0);
+  for (const p of players) fields.push(p.slot, p.kills, p.deaths, p.flags || 0, p.kills + (p.flagPoints || 0), 0);
   socket.sendPacket(SCOREBOARD, fields);
 }
 
@@ -1066,6 +1078,38 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
   return null;
 }
 
+// Ported from Handlers/Game/Ingame/Flag.cs (client 22 live: the client stands on a flag and sends 156 with the flag
+// index at payload[2], again every ~10 s while it gets no answer). A neutral flag goes to the taker's team, an enemy
+// flag goes neutral first (so taking one takes two rounds of the 10 s tick), your own is ignored, so are the two team
+// spawn flags. Reply to the whole room: [2] flag, [3] new state (-1 neutral, 0/1 team), [4] old state, [5] flag again.
+// Like the reference: a first capture of a neutral flag is worth 3 points (FLAG_POINTS, at most 30 flags a match, they
+// count like kills in the end-of-match xp/money) and every capture drains one ticket of the other team (the reference
+// only does that after round 2 - its rounds setting - and not in Total War; not reproduced).
+const FLAG_POINTS = 3;
+const MAX_FLAGS = 30;
+function handleFlag(room, player, payload, u, db) {
+  const map = getMap(room.map);
+  const id = Number(payload[2]);
+  if (room.state !== 2 || !player.alive || !room.flags || !map || !(id >= 0 && id < room.flags.length)) return null;
+  if (map.spawnFlags.includes(id)) return null;
+  const old = room.flags[id];
+  if (old === player.team) return null;
+  room.flags[id] = old === -1 ? player.team : -1;
+  if (old === -1 && (player.flags = (player.flags || 0) + 1) <= MAX_FLAGS) player.flagPoints = (player.flagPoints || 0) + FLAG_POINTS;
+  const other = 1 - player.team;
+  if (room.tickets && room.tickets[other] > 0) room.tickets[other] -= 1; // also when the flag is made neutral: the losing team must not keep it
+  if (db && checkWinCondition(room)) {
+    endRound(room, db);
+    sendRoomUpdateToLobby(room, true);
+  }
+  const out = padded(payload, 8);
+  out[2] = id;
+  out[3] = room.flags[id];
+  out[4] = old;
+  out[5] = id;
+  return { payload: out };
+}
+
 const HANDLERS = {
   [VOTE_KICK]: handleVoteKick,
   [SUB.READY]: handleReady,
@@ -1080,6 +1124,7 @@ const HANDLERS = {
   [SUB.PING_LIMIT]: settingHandler('pingLimit'),
   [SUB.GET_MISSION]: handleGetMission,
   [SUB.SPAWN]: handleSpawn,
+  [SUB.FLAG]: handleFlag,
   [SUB.CONFIRM_SPAWN]: handleConfirmSpawn,
   [SUB.PLAYER_DAMAGE]: handlePlayerDamage,
   [SUB.CONFIRM_DEATH]: handleConfirmDeath,
