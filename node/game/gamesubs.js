@@ -849,6 +849,13 @@ function handleHeal(room, player, payload, u, db) {
 function handleBackToLobby(room, player, payload) {
   if (room.state !== 1 || player.inLobby) return null;
   player.inLobby = true;
+  const u = users.get(player.sessionId);
+  if (u?.pendingNotice) {
+    // After the echo below: the client draws chat only once it has left the results screen (live: sent before the echo, never seen).
+    const { socket, pendingNotice } = u;
+    u.pendingNotice = null;
+    setTimeout(() => require('./chat').sendSystemWhisper(socket, pendingNotice), 1500); // lazy: chat.js requires this module's callers
+  }
   return { payload, selfTarget: true };
 }
 
