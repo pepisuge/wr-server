@@ -1082,9 +1082,12 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
 // index at payload[2], again every ~10 s while it gets no answer). A neutral flag goes to the taker's team, an enemy
 // flag goes neutral first (so taking one takes two rounds of the 10 s tick), your own is ignored, so are the two team
 // spawn flags. Reply to the whole room: [2] flag, [3] new state (-1 neutral, 0/1 team), [4] old state, [5] flag again.
-// ponytail: the reference also gives 3 points for a first capture and, after round 2, takes a point from the other
-// team; neither is done here until the client's reaction is seen.
-function handleFlag(room, player, payload) {
+// Like the reference: a first capture of a neutral flag is worth 3 points (FLAG_POINTS, at most 30 flags a match, they
+// count like kills in the end-of-match xp/money) and every capture drains one ticket of the other team (the reference
+// only does that after round 2 - its rounds setting - and not in Total War; not reproduced).
+const FLAG_POINTS = 3;
+const MAX_FLAGS = 30;
+function handleFlag(room, player, payload, u, db) {
   const map = getMap(room.map);
   const id = Number(payload[2]);
   if (room.state !== 2 || !player.alive || !room.flags || !map || !(id >= 0 && id < room.flags.length)) return null;
@@ -1092,6 +1095,13 @@ function handleFlag(room, player, payload) {
   const old = room.flags[id];
   if (old === player.team) return null;
   room.flags[id] = old === -1 ? player.team : -1;
+  if (old === -1 && (player.flags = (player.flags || 0) + 1) <= MAX_FLAGS) player.flagPoints = (player.flagPoints || 0) + FLAG_POINTS;
+  const other = 1 - player.team;
+  if (room.tickets && room.tickets[other] > 0) room.tickets[other] -= 1;
+  if (db && checkWinCondition(room)) {
+    endRound(room, db);
+    sendRoomUpdateToLobby(room, true);
+  }
   const out = padded(payload, 8);
   out[2] = id;
   out[3] = room.flags[id];

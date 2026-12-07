@@ -76,12 +76,14 @@ const { users } = require('../game/state');
   // Flags (Emblem: 5 flags, spawn flags 0 and 1): neutral -> taker's team, enemy -> neutral, own and spawn flags ignored
   const { loadMaps } = require('../game/maps');
   await loadMaps(db);
-  const fr = { ...room(), map: 2, flags: [0, 1, -1, -1, -1] }; const f0 = mk(6, 0), f1 = mk(7, 1);
+  const fr = { ...room(), map: 2, flags: [0, 1, -1, -1, -1], tickets: [30, 30] }; const f0 = mk(6, 0), f1 = mk(7, 1); fr.players.set(6, f0); fr.players.set(7, f1);
   out = HANDLERS[SUB.FLAG](fr, f0, [0, 0, 2, 0, 0, 0, 0, 0], u, noDb);
   assert.deepStrictEqual([fr.flags[2], out.payload[2], out.payload[3], out.payload[4]], [0, 2, 0, -1]);
   assert.strictEqual(HANDLERS[SUB.FLAG](fr, f0, [0, 0, 2], u, noDb), null, 'own flag ignored');
   assert.strictEqual(HANDLERS[SUB.FLAG](fr, f1, [0, 0, 1], u, noDb), null, 'spawn flag ignored');
   HANDLERS[SUB.FLAG](fr, f1, [0, 0, 2], u, noDb); assert.strictEqual(fr.flags[2], -1, 'enemy flag goes neutral first');
+  assert.deepStrictEqual([f0.flagPoints, f1.flagPoints], [3, undefined], '3 points for a first capture only');
+  fr.tickets = [5, 5]; HANDLERS[SUB.FLAG](fr, f0, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [5, 4], 'a capture drains the other team');
   console.log('OK: heal + environment damage + ground items + artillery + bleeding + flags');
   await db.end();
 })().catch((e) => { console.error(e); process.exit(1); });

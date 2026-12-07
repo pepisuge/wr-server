@@ -165,6 +165,10 @@ Layouts from ToXiiC's G1 handlers (its block n = `payload[n-4]`), checks from th
 
 Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, leave, damage from a tank's cannon/MG and from RPG/launchers on foot, destruction, respawn. Not yet live: repair, vehicle weapons on players, crew killed with the vehicle.
 
+### Flags (156)
+
+The client sends `[2]` = flag index while standing on one, again every ~10 s until answered. Own flag and the two spawn flags (`map_data.flag_state`) are ignored; a neutral flag goes to the taker's team, an enemy flag goes neutral first. Reply to the room: `[2]` flag, `[3]` new state (-1 neutral, 0/1 team), `[4]` old state, `[5]` flag. A first capture of a neutral flag gives the taker 3 points (max 30 flags), counted like kills in the end-of-match xp/money; every capture drains one ticket of the other team (checked for a win like a kill). Not done: Total War (165), the win condition of Conquest itself.
+
 ### Late loaders: the snapshot
 
 Client 22 drops every game packet that reaches it before its map has loaded. A slow loader (a phone under Winlator, live) therefore missed whatever happened meanwhile: players showed as Engineers, a bike had no rider, taken flags looked neutral. When a player sends GetMission (402, "map loaded"), `sendSnapshot` (`gamesubs.js`) replays to it alone, 300 ms after the StartMission reply, the packets that would have told it: the last Spawn of every other alive player (class in `[3]`), the flags already taken (156), the seat of every player in a vehicle (200). Each kind of state is one entry of the `SNAPSHOT` list; a new feature or mode adds its own. The reference instead sends one packet, RoomMapData (29968: flags, per-player class/weapon/health/vehicle, changed vehicles); not tried on client 22.
