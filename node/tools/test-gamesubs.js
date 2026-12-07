@@ -84,6 +84,7 @@ const { users } = require('../game/state');
   HANDLERS[SUB.FLAG](fr, f1, [0, 0, 2], u, noDb); assert.strictEqual(fr.flags[2], -1, 'enemy flag goes neutral first');
   assert.deepStrictEqual([f0.flagPoints, f1.flagPoints], [3, undefined], '3 points for a first capture only');
   fr.tickets = [5, 5]; HANDLERS[SUB.FLAG](fr, f0, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [5, 4], 'a capture drains the other team');
+  HANDLERS[SUB.FLAG](fr, f1, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [5, 4], 'neutralising an enemy flag drains nothing');
   console.log('OK: heal + environment damage + ground items + artillery + bleeding + flags');
   await db.end();
 })().catch((e) => { console.error(e); process.exit(1); });
