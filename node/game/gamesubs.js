@@ -878,7 +878,7 @@ function handleScoreboardRequest(socket) {
   const [scoreA, scoreB] = scoreboardValues(room);
   const players = [...room.players.values()];
   const fields = [1, 0, 0, scoreA, scoreB, players.length];
-  for (const p of players) fields.push(p.slot, p.kills, p.deaths, 0, p.kills, 0);
+  for (const p of players) fields.push(p.slot, p.kills, p.deaths, p.flags || 0, p.kills + (p.flagPoints || 0), 0);
   socket.sendPacket(SCOREBOARD, fields);
 }
 
