@@ -167,7 +167,7 @@ Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, le
 
 ### Flags (156)
 
-The client sends `[2]` = flag index while standing on one, again every ~10 s until answered. Own flag and the two spawn flags (`map_data.flag_state`) are ignored; a neutral flag goes to the taker's team, an enemy flag goes neutral first. Reply to the room: `[2]` flag, `[3]` new state (-1 neutral, 0/1 team), `[4]` old state, `[5]` flag. A first capture of a neutral flag gives the taker 3 points (max 30 flags), counted like kills in the end-of-match xp/money; a flag that goes from neutral to a team drains one ticket of the other team (making an enemy flag neutral does not) (checked for a win like a kill). Not done: Total War (165), the win condition of Conquest itself.
+The client sends `[2]` = flag index while standing on one, again every ~10 s until answered. Own flag and the two spawn flags (`map_data.flag_state`) are ignored; a neutral flag goes to the taker's team, an enemy flag goes neutral first. Reply to the room: `[2]` flag, `[3]` new state (-1 neutral, 0/1 team), `[4]` old state, `[5]` flag. A first capture of a neutral flag gives the taker 3 points (max 30 flags), counted like kills in the end-of-match xp/money; every capture drains one ticket of the other team (making an enemy flag neutral included) (checked for a win like a kill). Not done: Total War (165), the win condition of Conquest itself.
 
 ### Late loaders: the snapshot
 
