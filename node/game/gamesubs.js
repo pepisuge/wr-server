@@ -1208,4 +1208,4 @@ function handleGamePacket(socket, pkt, db) {
   if (result.checkAutoStart) tryAutoStart(room, db);
 }
 
-module.exports = { bleed, handleGamePacket, GAME_PACKET, handleScoreboardRequest, SCOREBOARD, HANDLERS, SUB };
+module.exports = { sendRoomHealth, bleed, handleGamePacket, GAME_PACKET, handleScoreboardRequest, SCOREBOARD, HANDLERS, SUB };

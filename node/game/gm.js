@@ -457,12 +457,68 @@ const HELP_COMMANDS = [
   '/setmaster <player>',
   '/endgame',
   '/extendtime <minutes>',
+  '/tickets <team 0> [team 1] (match)',
+  '/flag <index> <-1|0|1> (match)',
+  '/sethp <player> <1-1000> (match)',
   '/online',
   '/warn <player> <msg>',
   '/strikes <player>',
   '/tempban <player> <hours> [reason]',
   '/gmhelp',
 ];
+
+// Room tuning for tests and events: these act on the match of the room the GM is standing in, so a bug can be reproduced
+// without waiting for the game to get there. The match must be running.
+function matchOf(socket) {
+  const u = socket.user;
+  const room = u.roomId === null ? null : getChannel(u.channel).rooms.get(u.roomId);
+  if (!room) reply(socket, 'You must be in a room.');
+  else if (room.state !== 2) reply(socket, 'No match running in this room.');
+  else return room;
+}
+
+// /tickets <a> [b]: each team's ticket pool (b defaults to a). Checked for a win right away, like after a kill.
+function cmdTickets(socket, db, args) {
+  const room = matchOf(socket);
+  const a = Number(args[0]);
+  const b = args[1] === undefined ? a : Number(args[1]);
+  if (!room) return;
+  if (!(a >= 0 && b >= 0)) return reply(socket, 'Usage: /tickets <team 0> [team 1]');
+  room.tickets = [a, b];
+  const { checkWinCondition } = require('./roundtimer');
+  if (checkWinCondition(room)) endRound(room, db);
+  reply(socket, `Tickets: ${a} / ${b}.`);
+}
+
+// /flag <index> <-1 neutral | 0 | 1>: sets a flag and tells the room, as a capture would.
+function cmdFlag(socket, db, args) {
+  const room = matchOf(socket);
+  const [id, state] = args.map(Number);
+  if (!room) return;
+  if (!room.flags || !(id >= 0 && id < room.flags.length) || ![-1, 0, 1].includes(state)) {
+    return reply(socket, `Usage: /flag <0-${(room.flags?.length ?? 1) - 1}> <-1|0|1>`);
+  }
+  const { GAME_PACKET, SUB } = require('./gamesubs');
+  const { broadcastPacket } = require('../lib/xor-socket');
+  const { XOR } = require('../lib/constants');
+  const { roomSockets } = require('./state');
+  const old = room.flags[id];
+  room.flags[id] = state;
+  broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, 0, room.id, 2, SUB.FLAG, 0, 0, id, state, old, id, 0, 0, 0, 0]);
+  reply(socket, `Flag ${id}: ${old} -> ${state}.`);
+}
+
+// /sethp <player> <1-1000>: health of an alive player of this room (1000 = full), pushed to everybody.
+function cmdSetHp(socket, db, args) {
+  const room = matchOf(socket);
+  const hp = Number(args[1]);
+  if (!room) return;
+  const target = [...room.players.values()].find((p) => users.get(p.sessionId)?.displayname.toLowerCase() === String(args[0]).toLowerCase());
+  if (!target || !(hp >= 1 && hp <= 1000)) return reply(socket, 'Usage: /sethp <player in this room> <1-1000>');
+  target.health = hp;
+  require('./gamesubs').sendRoomHealth(room);
+  reply(socket, `${args[0]}: ${hp} hp.`);
+}
 
 function cmdHelp(socket) {
   replyLines(socket, packItems(HELP_COMMANDS, MAX_CHAT_LINE));
@@ -490,6 +546,9 @@ const COMMANDS = {
   setmaster: cmdSetMaster,
   endgame: cmdEndGame,
   extendtime: cmdExtendTime,
+  tickets: cmdTickets,
+  flag: cmdFlag,
+  sethp: cmdSetHp,
   online: cmdWho,
   warn: cmdWarn,
   strikes: cmdStrikes,

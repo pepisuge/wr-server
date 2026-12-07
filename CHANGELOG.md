@@ -9,6 +9,10 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 - Auth gives each game server the first free id (21 and 102 skipped: client 22 shows 21 as the trainee server and hides 102), not an ever-growing counter.
 
+- Flags: capture (156), 3 points for a first capture, a ticket off the other team per capture, flags and points in the scoreboard and the end-of-match table (#4, Conquest not finished). A client that loads its map late is now sent the spawns, flags and vehicle seats it missed.
+
+- Development: `WR_HOTRELOAD=1` reloads the game logic on file change; GM room commands `/tickets`, `/flag`, `/sethp`.
+
 ## v0.1.0 (2026-11-16)
 
 First tagged release: everything up to here.

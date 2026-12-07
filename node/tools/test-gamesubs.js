@@ -85,6 +85,16 @@ const { users } = require('../game/state');
   assert.deepStrictEqual([f0.flagPoints, f1.flagPoints], [3, undefined], '3 points for a first capture only');
   fr.tickets = [5, 5]; HANDLERS[SUB.FLAG](fr, f0, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [5, 4], 'a capture drains the other team');
   HANDLERS[SUB.FLAG](fr, f1, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [4, 4], 'neutralising an enemy flag drains the loser too');
+  // GM room commands act on the match the GM stands in
+  const { getChannel } = require('../game/state');
+  const { handleGmCommand } = require('../game/gm');
+  const gr = { ...fr, id: 77, tickets: [30, 30], flags: [0, 1, -1, -1, -1], master: 6 }; getChannel(3).rooms.set(77, gr);
+  const replies = []; const gs = { user: { channel: 3, roomId: 77, sessionId: 1, displayname: 'gm' }, sendPacket: (id, f) => replies.push(f[6]) };
+  handleGmCommand(gs, noDb, '/tickets 4'); assert.deepStrictEqual(gr.tickets, [4, 4]);
+  handleGmCommand(gs, noDb, '/tickets 9 2'); assert.deepStrictEqual(gr.tickets, [9, 2]);
+  handleGmCommand(gs, noDb, '/flag 3 1'); assert.strictEqual(gr.flags[3], 1);
+  handleGmCommand(gs, noDb, '/flag 9 1'); assert.strictEqual(gr.flags[3], 1, 'bad flag index refused');
+  getChannel(3).rooms.delete(77);
   console.log('OK: heal + environment damage + ground items + artillery + bleeding + flags');
   await db.end();
 })().catch((e) => { console.error(e); process.exit(1); });

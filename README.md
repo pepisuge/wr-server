@@ -68,6 +68,7 @@ Protocol reference: [`docs/protocol`](docs/protocol/index.md), also published at
 | `WR_PONG_TIMEOUT_MS` | liveness timeout (raise it while a debugger pauses the client) |
 | `LOG_LEVEL` | `debug` logs every packet (chat included) and UDP relay detail; default: connections, errors and warnings only |
 | `WR_UDP_DUMP` / `WR_RECORD` | append raw UDP tunnel packets / decoded movement+hit events to a JSONL file |
+| `WR_HOTRELOAD` | development: a change in `node/game/` swaps the game logic without restarting (players stay in their rooms; modules holding loaded data or connections, and timers already running, keep the old code) |
 
 Ports: 5330 (login) and 5340 (game) TCP, 5350-5351 UDP, 8080 website (HTTP). **Never expose 5012** (internal channel).
 
