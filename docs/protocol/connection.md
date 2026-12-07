@@ -67,6 +67,7 @@ Auth -> Game   PlayerAuthorization (4864) [sessionId, userId, username, displayn
 ```
 
 - Auth **checks the key** against `game.serverKey` (env `GAME_SERVER_KEY`) and refuses other registrations: a registered server receives every login's session. The reference reads the key but never checks it. Change the default key and never expose 5012.
+- **Server ids 21 and 102 are special for client 22** (list builder `FUN_004754a0`): 21 is listed first, as the trainee server, and 102 is not listed at all. Auth hands out the first free id and skips both.
 - `PlayerAuthorization` is pushed to every registered Game server *before* the server list reaches the client. Game only accepts an `Authorization` (25088) whose `sessionId`, `userId` and `username` match one of these; each session is **single-use** and expires after 10 min (client 22 goes back through Auth, with a new session, on every reconnect). The reference does the same check as a Game->Auth request on the same id; a push is simpler here because both run side by side.
 - Game reconnects every 3 s if Auth goes away, so start order does not matter.
 
