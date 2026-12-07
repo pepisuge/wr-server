@@ -676,13 +676,14 @@ function runOverDriver(room, victim, vu) {
 }
 
 // Lethal run-over: the kill goes to the driver (kill feed with the vehicle's code), laid out like the PlayerDeath a
-// vehicle weapon produces. Sent here, not returned: the header slot must be the driver's.
+// vehicle weapon produces (live: [5] = 4, [7] = 7, [8] = 2 and [17] = 4.0 there; with those zero client 22 ignored the
+// death and the victim kept playing). Sent here, not returned: the header slot must be the driver's.
 function runOverKill(room, driver, victim, vu, db) {
   const previous = victim.health;
   victim.health = 0;
   killPlayer(room, driver, users.get(driver.sessionId) ?? { kills: 0, deaths: 0 }, victim, db, false, false);
   const death = Array(23).fill(0);
-  Object.assign(death, { 1: 1, 3: victim.slot, 4: driver.slot, 12: 0, 13: previous, 14: vu.pos.x.toFixed(4), 15: vu.pos.h.toFixed(4), 16: vu.pos.z.toFixed(4), 22: room.vehicles?.get(driver.vehicle.id)?.code ?? '' });
+  Object.assign(death, { 1: 1, 3: victim.slot, 4: driver.slot, 5: 4, 7: 7, 8: 2, 12: 0, 13: previous, 17: '4.0000', 14: vu.pos.x.toFixed(4), 15: vu.pos.h.toFixed(4), 16: vu.pos.z.toFixed(4), 22: room.vehicles?.get(driver.vehicle.id)?.code ?? '' });
   broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, driver.slot, room.id, 2, SUB.PLAYER_DEATH, ...death]);
   return null;
 }
