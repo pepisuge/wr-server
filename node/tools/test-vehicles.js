@@ -3,6 +3,7 @@ const assert = require('assert');
 const V = require('../game/vehicles');
 const { loadItems } = require('../game/items');
 const { HANDLERS, SUB } = require('../game/gamesubs');
+const { users } = require('../game/state');
 
 const rows = {
   item_weapons: [{ id: 1, code: 'DJ01', active: 1, name: 'RPG', is_weapon: 1, power: 1200, surface: '100,100,100', air: '60,50,35', ship: '80,20,20' }],
@@ -92,6 +93,32 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   board(b, 7, ub);
   run(SUB.ENVIRONMENT_DAMAGE, b, sinkOf(7), ub);
   assert.strictEqual(room.vehicles.get(7).health, 0, 'tanks explode in water');
+
+  // run over: the victim reports a shock (EnvironmentDamage [3] = 4); the driver is the nearest vehicle seen over UDP
+  users.set('a', ua);
+  users.set('b', ub);
+  Object.assign(a, { alive: true, health: 1000, vehicle: null, team: 0, kills: 0 });
+  Object.assign(b, { alive: true, health: 1000, vehicle: null, team: 1, deaths: 0 });
+  board(a, 3, ua);
+  ua.vframe = { x: 10, z: 10, t: Date.now() };
+  ub.pos = { x: 210, h: 0, z: 190, t: Date.now() }; // 10 m x 20 = 200 units: about 14 units from the vehicle
+  const shock = (dmg) => Object.assign(Array(26).fill(0), { 2: 1, 3: 4, 4: b.slot, 5: dmg });
+  r = run(SUB.ENVIRONMENT_DAMAGE, b, shock(300), ub);
+  assert.strictEqual(b.health, 700, 'a shock hurts');
+  assert.strictEqual(run(SUB.ENVIRONMENT_DAMAGE, b, shock(900), ub), null);
+  assert.strictEqual(b.alive, false);
+  assert.strictEqual(a.kills, 1, 'the kill goes to the driver');
+  Object.assign(b, { alive: true, health: 1000, team: 0 });
+  run(SUB.ENVIRONMENT_DAMAGE, b, shock(900), ub);
+  assert.strictEqual(b.health, 1000, 'no friendly fire');
+  assert.strictEqual(b.alive, true);
+  ub.pos.x = 5000; // too far from any vehicle: a plain shock again
+  b.team = 1;
+  run(SUB.ENVIRONMENT_DAMAGE, b, shock(1500), ub);
+  assert.strictEqual(a.kills, 1, 'no driver nearby: a suicide, no kill');
+  assert.strictEqual(b.alive, false);
+  users.delete('a');
+  users.delete('b');
 
   // drowning: the client sends Heal [0,0,0,0,1] a second with an empty breath bar; 250 a tick, dead at 0
   Object.assign(a, { alive: true, health: 1000, vehicle: null, weapon: 0 });

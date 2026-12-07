@@ -624,12 +624,18 @@ function handleSuicide(room, player, payload, u, db) {
 // zone), reported by the client itself. payload[2] entity type (1 = player, 0 = vehicle), [5] damage. A lethal hit is
 // broadcast as a Suicide (157) with the slot in [2], like the reference. Vehicle damage is skipped: no vehicles yet.
 function handleEnvironmentDamage(room, player, payload, u, db) {
+  record({ e: 'env', slot: player.slot, p: payload }); // dataset only (WR_RECORD)
   if (room.state !== 2 || !player.alive) return null;
   if (Number(payload[2]) !== 1) return vehicleEnvironmentDamage(room, player, payload, db);
   fallDamaged(u);
   const damage = Number(payload[5]);
   if (!(damage > 0)) return null;
 
+  const driver = Number(payload[3]) === SHOCK ? runOverDriver(room, player, u) : null;
+  if (driver && room.mode !== FFA_MODE && driver.team === player.team) {
+    sendRoomHealth(room); // no friendly fire: the victim's own client already took the hit, put its health back
+    return null;
+  }
   const out = [...payload];
   out[7] = damage;
   if (player.health > damage) {
@@ -637,10 +643,48 @@ function handleEnvironmentDamage(room, player, payload, u, db) {
     out[8] = player.health;
     return { payload: out };
   }
+  if (driver) return runOverKill(room, driver, player, u, db);
   suicideDeath(player, u, db);
   out[2] = player.slot;
   out[8] = 0;
   return { newType: SUB.SUICIDE, payload: out };
+}
+
+// Run over by a vehicle (live, client 22): the VICTIM's client reports its own EnvironmentDamage with [3] = 4 (shock),
+// damage = 12 x the impact speed ([17]), and no attacker. The driver is found from the UDP: a vehicle sends 0x32 frames
+// whose body has x/z in metres at offsets 15/23 (user.vframe); the victim's 0x31 position is in units, 20 per metre.
+// The nearest vehicle within RUNOVER_RANGE of the victim, seen in the last RUNOVER_FRESH_MS, is the culprit; its driver is
+// the lowest seat. Distances live: 9-22 units, 111 once at top speed.
+const SHOCK = 4;
+const UNITS_PER_METRE = 20;
+const RUNOVER_RANGE = 400;
+const RUNOVER_FRESH_MS = 1500;
+function runOverDriver(room, victim, vu) {
+  const now = Date.now();
+  if (!vu.pos || now - vu.pos.t > RUNOVER_FRESH_MS) return null;
+  let best = null;
+  let bestDist = RUNOVER_RANGE;
+  for (const p of room.players.values()) {
+    const f = p !== victim && p.alive && p.vehicle ? users.get(p.sessionId)?.vframe : null;
+    if (!f || now - f.t > RUNOVER_FRESH_MS) continue;
+    const d = Math.hypot(f.x * UNITS_PER_METRE - vu.pos.x, f.z * UNITS_PER_METRE - vu.pos.z);
+    if (d < bestDist) { bestDist = d; best = p; }
+  }
+  if (!best) return null;
+  const v = room.vehicles?.get(best.vehicle.id);
+  return (v && V.occupants(room, v)[0]) || best;
+}
+
+// Lethal run-over: the kill goes to the driver (kill feed with the vehicle's code), laid out like the PlayerDeath a
+// vehicle weapon produces. Sent here, not returned: the header slot must be the driver's.
+function runOverKill(room, driver, victim, vu, db) {
+  const previous = victim.health;
+  victim.health = 0;
+  killPlayer(room, driver, users.get(driver.sessionId) ?? { kills: 0, deaths: 0 }, victim, db, false, false);
+  const death = Array(23).fill(0);
+  Object.assign(death, { 1: 1, 3: victim.slot, 4: driver.slot, 12: 0, 13: previous, 14: vu.pos.x.toFixed(4), 15: vu.pos.h.toFixed(4), 16: vu.pos.z.toFixed(4), 22: room.vehicles?.get(driver.vehicle.id)?.code ?? '' });
+  broadcastPacket(roomSockets(room), XOR.external, GAME_PACKET, [1, driver.slot, room.id, 2, SUB.PLAYER_DEATH, ...death]);
+  return null;
 }
 
 // Ported from Handlers/Game/Ingame/PlaceItemOnGround.cs, UseItemsOnGround.cs and Artillery.cs. Positions are the

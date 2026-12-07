@@ -165,6 +165,10 @@ Layouts from ToXiiC's G1 handlers (its block n = `payload[n-4]`), checks from th
 
 Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, leave, damage from a tank's cannon/MG and from RPG/launchers on foot, destruction, respawn. Not yet live: repair, vehicle weapons on players, crew killed with the vehicle.
 
+### Run over by a vehicle
+
+Live, client 22 (two real clients): the **victim's** client reports its own EnvironmentDamage (500) with `[2]` = 1, `[3]` = 4 (shock), `[5]` = damage = **12 x the impact speed** (`[17]`; capped at 37 = 444 HP), `[6]` = the same damage as a float, `[14..16]` = the impact direction (unit vector). `[7]`/`[8]` are uninitialised memory (constant code and stack addresses). There is **no attacker** in the packet, so the server finds the driver from the UDP: the nearest vehicle (0x32 frame, x/z in metres, see udp.md) within 400 units of the victim's last on-foot position, seen in the last 1.5 s; its lowest occupied seat is the driver. An enemy driver gets the kill (PlayerDeath with the vehicle's code, header slot = the driver); a teammate's hit is ignored (no friendly fire, the victim's health is pushed back with ROOM_HEALTH); no vehicle nearby: a plain suicide as before. Not run over by bots: only a real client reports the shock.
+
 ### Client-side behaviours
 
 - The client leaves the room by itself after about **115 s** without input (anti-AFK timer).
