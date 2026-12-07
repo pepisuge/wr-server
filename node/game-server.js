@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const net = require('net');
 const dgram = require('dgram');
 const config = require('./lib/config');
@@ -57,7 +59,8 @@ async function main() {
   await loadMaps(db);
   await loadVehicles(db);
 
-  const handlers = createHandlers(db);
+  let handlers = createHandlers(db);
+  let udpHandler = handleUdpPacket;
   const gameListener = net.createServer((socket) => {
     console.log(`Game: connection from ${socket.remoteAddress}:${socket.remotePort}`);
     if (!admitConnection(socket)) return;
@@ -93,8 +96,36 @@ async function main() {
     // sending to a peer that just disconnected raises ECONNRESET here too,
     // and dgram sockets have no default handler for it either.
     udp.on('error', (err) => console.log(`UDP:${port} socket error: ${err.message}`));
-    udp.on('message', (msg, rinfo) => handleUdpPacket(udp, msg, rinfo, port));
+    udp.on('message', (msg, rinfo) => udpHandler(udp, msg, rinfo, port));
     udp.bind(port, () => console.log(`UDP: listening on ${port}`));
+  }
+
+  // Development only (WR_HOTRELOAD=1): a change in game/ swaps the game logic in place, so players stay connected in
+  // their rooms. The modules that hold loaded data or live connections (KEEP) stay, the rest is required again. Timers
+  // already running (round tick, bleeding) keep the old code until the next match.
+  if (process.env.WR_HOTRELOAD) {
+    const KEEP = /[\/](state|internal-client|clan|coupon|items|maps|progression|userlist|web|shop|ping|emblems).js$/;
+    const gameDir = path.join(__dirname, 'game') + path.sep;
+    let pending;
+    fs.watch(gameDir, (ev, file) => {
+      if (!file?.endsWith('.js')) return;
+      clearTimeout(pending);
+      pending = setTimeout(async () => {
+        try {
+          for (const k of Object.keys(require.cache)) if (k.startsWith(gameDir) && !KEEP.test(k)) delete require.cache[k];
+          const next = require('./game/handlers').createHandlers(db);
+          const udp = require('./game/udp-handlers').handleUdpPacket;
+          require('./game/gm').setAuthDb(authDb);
+          await require('./game/vehicles').loadVehicles(db);
+          handlers = next;
+          udpHandler = udp;
+          console.log(`Hot reload: ${file} ok`);
+        } catch (err) {
+          console.error(`Hot reload failed, still running the old code: ${err.message}`);
+        }
+      }, 300);
+    });
+    console.log('Hot reload: watching game/');
   }
 
   connectToAuthServer(config.game);
