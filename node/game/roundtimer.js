@@ -135,7 +135,7 @@ function endRound(room, db) {
   for (const p of players) {
     const u = users.get(p.sessionId);
     const { xpEarned, moneyEarned } = u ? applyMatchEnd(db, u, p.kills + (p.flagPoints || 0), room) : { xpEarned: 0, moneyEarned: 0 };
-    fields.push(p.slot, p.kills, p.deaths, 0, p.kills, moneyEarned, xpEarned, u ? u.xp : 0);
+    fields.push(p.slot, p.kills, p.deaths, p.flags || 0, p.kills + (p.flagPoints || 0), moneyEarned, xpEarned, u ? u.xp : 0);
   }
   fields.push(room.master);
 
