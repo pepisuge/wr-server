@@ -67,7 +67,7 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   for (let i = 0; i < 19; i++) run(SUB.ENVIRONMENT_DAMAGE, b, sink, ub);
   assert.strictEqual(v.health, 0);
   assert.strictEqual(b.alive, false, 'crew dies with the sunk vehicle');
-  // water by vehicle: ship ignores it, aircraft die at once, the bike burns down in 2 ticks with the rider
+  // water by vehicle: ship ignores it, aircraft die at once, the bike explodes with the rider
   const sinkOf = (id) => [0, 0, 0, 0, id, 0, 1, 0, 0];
   const board = (p, id, u) => { Object.assign(p, { alive: true, health: 1000, vehicle: null }); run(SUB.ENTER_VEHICLE, p, [0, 0, id, 0, 0, 0, 0, 0, 0, 0], u); };
   board(b, 6, ub);
@@ -79,10 +79,8 @@ const db = { query: async (sql) => [rows[Object.keys(rows).find((t) => sql.inclu
   assert.strictEqual(room.vehicles.get(5).health, 0, 'aircraft explode in water');
   assert.strictEqual(b.alive, false);
   board(a, 4, ua);
-  r = run(SUB.ENVIRONMENT_DAMAGE, a, sinkOf(4), ua);
-  assert.strictEqual(r.payload[8], 2500 - 1650, 'bike: 66% a tick');
   run(SUB.ENVIRONMENT_DAMAGE, a, sinkOf(4), ua);
-  assert.strictEqual(room.vehicles.get(4).health, 0);
+  assert.strictEqual(room.vehicles.get(4).health, 0, 'bikes explode in water too');
   assert.strictEqual(a.alive, false, 'the rider dies with the bike');
 
   // a tank is destroyed at once, like aircraft (hard to get out of)
