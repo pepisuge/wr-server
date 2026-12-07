@@ -184,7 +184,15 @@ async function player(db, s) {
   return u;
 }
 
-async function clanPage(res, db, s, notice) {
+// A POST answers with a redirect to /clan and leaves its message in the session (Post/Redirect/Get): a refresh then
+// repeats the page, not the action (it used to re-send a declared war, an acceptance...).
+const flash = (res, s, notice) => {
+  s.flash = notice;
+  redirect(res, '/clan');
+};
+
+async function clanPage(res, db, s, notice = s.flash) {
+  s.flash = undefined;
   const u = await player(db, s);
   const c = clan.clans.get(u.clanId);
   let body = notice ? msg(notice.text, notice.ok ? 'ok' : 'err') : '';
@@ -253,7 +261,7 @@ ${incoming.length ? `<table><tr><th>Challenged by</th><th>W/D/L</th><th></th></t
 
 async function clanAction(req, res, db, s) {
   const b = await readBody(req);
-  if (b.get('csrf') !== s.csrf) return clanPage(res, db, s, { text: 'Session expired, try again.' });
+  if (b.get('csrf') !== s.csrf) return flash(res, s, { text: 'Session expired, try again.' });
   const u = await player(db, s);
   const target = Number(b.get('target'));
   const actions = {
@@ -278,7 +286,7 @@ async function clanAction(req, res, db, s) {
   };
   const run = actions[b.get('action')];
   const err = run ? await run() : 'Unknown action.';
-  clanPage(res, db, s, { text: err || (b.get('action') === 'emblem' ? EMBLEM_CHANGED : 'Done.'), ok: !err });
+  flash(res, s, { text: err || (b.get('action') === 'emblem' ? EMBLEM_CHANGED : 'Done.'), ok: !err });
 }
 
 function readRaw(req, max) {
@@ -319,12 +327,12 @@ async function uploadEmblem(req, res, db, s) {
   try {
     parts = parseMultipart(await readRaw(req, emblems.MAX_UPLOAD + 4096), req.headers['content-type']);
   } catch {
-    return clanPage(res, db, s, { text: `The image must be at most ${emblems.MAX_UPLOAD / 1024} KB.` });
+    return flash(res, s, { text: `The image must be at most ${emblems.MAX_UPLOAD / 1024} KB.` });
   }
-  if (String(parts.csrf || '') !== s.csrf) return clanPage(res, db, s, { text: 'Session expired, try again.' });
+  if (String(parts.csrf || '') !== s.csrf) return flash(res, s, { text: 'Session expired, try again.' });
   const u = await player(db, s);
   const err = emblems.checkUpload(parts.file) || clan.setEmblem(db, u, 'u', Buffer.from(parts.file));
-  clanPage(res, db, s, { text: err || EMBLEM_CHANGED, ok: !err });
+  flash(res, s, { text: err || EMBLEM_CHANGED, ok: !err });
 }
 
 async function route(req, res, db, authDb) {
