@@ -23,6 +23,7 @@ const GAME_COUNTDOWN = 0x7531;
 const EXPLOSIVE_MODE = 0;
 const FFA_MODE = 1;
 const TDM_MODE = 2;
+const CONQUEST_MODE = 3; // client 22 sends it in MODE_UPDATE (live capture); the rules are not implemented yet
 
 // Modes/TeamDeathMatch.cs's Constants.TDMTickets, indexed by room.setting.
 const TDM_TICKETS = [30, 50, 100, 150, 200, 300];
@@ -168,7 +169,9 @@ function beginMatch(room, db) {
   }
   // TeamDeathMatch.Initilize's ticket pools - one per team, both start full.
   // Not meaningful for other modes, but harmless to set regardless.
-  room.tickets = [TDM_TICKETS[room.setting] ?? 30, TDM_TICKETS[room.setting] ?? 30];
+  const pool = room.mode === CONQUEST_MODE ? 999 : (TDM_TICKETS[room.setting] ?? 30);
+  room.tickets = [pool, pool];
+  room.slow = [0, 0];
   room.state = 2; // Playing
   startRoundTimer(room, db);
   // After startRoundTimer, which stamps a generic downTick that Explosive replaces with its per-round time.
@@ -247,7 +250,7 @@ function settingHandler(field) {
 function handleModeUpdate(room, player, payload) {
   if (player.slot !== room.master || room.state !== 1) return null;
   const mode = Number(payload[2]); // client 22: payload[0] is always 1, the chosen mode is at [2] (live: Explosive sent [1,0,0], FFA [1,0,1])
-  if (![EXPLOSIVE_MODE, FFA_MODE, TDM_MODE].includes(mode)) return null;
+  if (![EXPLOSIVE_MODE, FFA_MODE, TDM_MODE, CONQUEST_MODE].includes(mode)) return null;
   // Clan wars are team modes only: in FFA clanmates shoot each other and those kills still counted for the clan.
   if (room.isClanWar > 0 && mode === FFA_MODE) return null;
   room.mode = mode;
@@ -275,13 +278,15 @@ const SNAPSHOT = [
   (room, me) => alive(room, me).map((p) => [p.slot, SUB.SPAWN, ...p.lastSpawnPayload]),
   // flags already taken (not the two spawn anchors)
   (room, me) => (room.flags || []).flatMap((st, i) =>
-    st === -1 || getMap(room.map)?.spawnFlags.includes(i) ? [] : [[me.slot, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]]),
+    st === startFlag(room, i) ? [] : [[me.slot, SUB.FLAG, 0, 0, i, st, -1, i, 0, 0, 0, 0]]),
   // players already in a vehicle: the seat (the bike showed no rider)
   (room, me) => alive(room, me).flatMap((p) => {
     const v = p.vehicle && room.vehicles?.get(p.vehicle.id);
     return v ? [[p.slot, SUB.ENTER_VEHICLE, 0, 0, v.id, v.seats[p.vehicle.seat].id, v.health, v.maxHealth, ...v.seats[p.vehicle.seat].ammo]] : [];
   }),
 ];
+// a spawn flag starts as its team's, every other flag neutral
+const startFlag = (room, i) => getMap(room.map)?.spawnFlags.indexOf(i) ?? -1;
 const alive = (room, me) => [...room.players.values()].filter((p) => p !== me && p.alive && p.lastSpawnPayload);
 
 function sendSnapshot(room, player) {
@@ -1080,25 +1085,24 @@ function vehicleEnvironmentDamage(room, player, payload, db) {
 
 // Ported from Handlers/Game/Ingame/Flag.cs (client 22 live: the client stands on a flag and sends 156 with the flag
 // index at payload[2], again every ~10 s while it gets no answer). A neutral flag goes to the taker's team, an enemy
-// flag goes neutral first (so taking one takes two rounds of the 10 s tick), your own is ignored, so are the two team
-// spawn flags. Reply to the whole room: [2] flag, [3] new state (-1 neutral, 0/1 team), [4] old state, [5] flag again.
-// Like the reference: a first capture of a neutral flag is worth 3 points (FLAG_POINTS, at most 30 flags a match, they
-// count like kills in the end-of-match xp/money) and every capture drains one ticket of the other team (the reference
-// only does that after round 2 - its rounds setting - and not in Total War; not reproduced).
+// flag goes neutral first (so taking one takes two rounds of the 10 s tick), your own is ignored. The two team spawn
+// flags too, except in Conquest once the match is 5 minutes old (Chapter-1 Conquest.cs). Reply to the whole room: [2]
+// flag, [3] new state (-1 neutral, 0/1 team), [4] old state, [5] flag again. A first capture of a neutral flag is worth
+// 3 points (FLAG_POINTS, at most 30 flags a match, they count like kills in the end-of-match xp/money). What a flag
+// does to the score is Conquest's tick (roundtimer.js); a team that loses its last flag loses the match.
+const SPAWN_FLAG_LOCK_MS = 300000;
 const FLAG_POINTS = 3;
 const MAX_FLAGS = 30;
 function handleFlag(room, player, payload, u, db) {
   const map = getMap(room.map);
   const id = Number(payload[2]);
   if (room.state !== 2 || !player.alive || !room.flags || !map || !(id >= 0 && id < room.flags.length)) return null;
-  if (map.spawnFlags.includes(id)) return null;
+  if (map.spawnFlags.includes(id) && !(room.mode === CONQUEST_MODE && room.upTick >= SPAWN_FLAG_LOCK_MS)) return null;
   const old = room.flags[id];
   if (old === player.team) return null;
   room.flags[id] = old === -1 ? player.team : -1;
   if (old === -1 && (player.flags = (player.flags || 0) + 1) <= MAX_FLAGS) player.flagPoints = (player.flagPoints || 0) + FLAG_POINTS;
-  const other = 1 - player.team;
-  if (room.tickets && room.tickets[other] > 0) room.tickets[other] -= 1; // also when the flag is made neutral: the losing team must not keep it
-  if (db && checkWinCondition(room)) {
+  if (db && room.mode === CONQUEST_MODE && checkWinCondition(room)) {
     endRound(room, db);
     sendRoomUpdateToLobby(room, true);
   }

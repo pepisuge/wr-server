@@ -137,14 +137,14 @@ Envelope: `[sender slot, room id, unidentified field, subtype, ...payload]`.
 | clan creation cost | 10000 dinars |
 | premium tiers | `0` F2P, `1` Bronze, `2` Silver, `3` Gold, `4` Platinum |
 | classes | `0` Engineer, `1` Medic, `2` Sniper, `3` Assault, `4` Heavy |
-| modes | `0` Explosive, `1` FFA, `2` TDM, `3` Conquest (not implemented) |
+| modes | `0` Explosive, `1` FFA, `2` TDM, `3` Conquest |
 | free base weapons | `DA02, DB01, DF01, DG05, DC02, DJ01, DR01, DQ01, DN01, DL01` |
 
 ## Open problems
 
 Good places to contribute:
 
-- **Conquest** mode, **vehicles** and artillery (`ObjectDamage`).
+- **vehicles** and artillery (`ObjectDamage`).
 - Item **renewal**, premium `cash` currency, `UseItem`/`RemoveItem` (stamina, HP kit effects).
 - **Damage falloff by distance**: no distance field identified in `PlayerDamage`.
 - **Invisible scripted player** ([UDP](udp#open-problem-the-invisible-fake-player)).

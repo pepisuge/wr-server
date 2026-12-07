@@ -6,7 +6,7 @@ permalink: /protocol/match
 
 ## Modes
 
-`room.mode` follows the C# enum: `0` Explosive, `1` FFA, `2` TDM, `3` Conquest (not implemented).
+`room.mode` follows the C# enum: `0` Explosive, `1` FFA, `2` TDM, `3` Conquest (see below).
 
 | mode | win condition | spawn | friendly fire |
 |---|---|---|---|
@@ -167,7 +167,11 @@ Live-tested on client 22 (Havana, one player): enter, seat changes with ammo, le
 
 ### Flags (156)
 
-The client sends `[2]` = flag index while standing on one, again every ~10 s until answered. Own flag and the two spawn flags (`map_data.flag_state`) are ignored; a neutral flag goes to the taker's team, an enemy flag goes neutral first. Reply to the room: `[2]` flag, `[3]` new state (-1 neutral, 0/1 team), `[4]` old state, `[5]` flag. A first capture of a neutral flag gives the taker 3 points (max 30 flags), counted like kills in the end-of-match xp/money; every capture drains one ticket of the other team (making an enemy flag neutral included) (checked for a win like a kill). Not done: Total War (165), the win condition of Conquest itself.
+The client sends `[2]` = flag index while standing on one, again every ~10 s until answered. Own flag and the two spawn flags (`map_data.flag_state`) are ignored; a neutral flag goes to the taker's team, an enemy flag goes neutral first. Reply to the room: `[2]` flag, `[3]` new state (-1 neutral, 0/1 team), `[4]` old state, `[5]` flag. A first capture of a neutral flag gives the taker 3 points (max 30 flags), counted like kills in the end-of-match xp/money; what a flag is worth is Conquest's tick. Not done: Total War (165), which belongs to Siege War, a map this client does not have.
+
+### Conquest (mode 3)
+
+Client 22 offers it in the room settings (Urban Ops / Battle Group, maps whose `gamemode` allows it): the selector sends MODE_UPDATE (52) with `[2]` = 3 (live), which used to be dropped. Rules from Chapter-1's `Modes/Conquest.cs`: each team starts with **999** tickets that lose **2 a second**, slowed by the flags it holds (a drop every flags+1 seconds, spawn flag included); a death or suicide takes 1. The enemy spawn flag can be captured once the match is **5 minutes** old (`upTick` 300000). The match ends when a pool reaches 0, when a team holds no flag, or when the time is up. The HUD values are those of TDM (alive counts, tickets). Not done: the countdown fields of the tick (`type`, `ConquestCountdown`, ToXiiC only).
 
 ### Late loaders: the snapshot
 

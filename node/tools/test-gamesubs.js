@@ -83,8 +83,19 @@ const { users } = require('../game/state');
   assert.strictEqual(HANDLERS[SUB.FLAG](fr, f1, [0, 0, 1], u, noDb), null, 'spawn flag ignored');
   HANDLERS[SUB.FLAG](fr, f1, [0, 0, 2], u, noDb); assert.strictEqual(fr.flags[2], -1, 'enemy flag goes neutral first');
   assert.deepStrictEqual([f0.flagPoints, f1.flagPoints], [3, undefined], '3 points for a first capture only');
-  fr.tickets = [5, 5]; HANDLERS[SUB.FLAG](fr, f0, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [5, 4], 'a capture drains the other team');
-  HANDLERS[SUB.FLAG](fr, f1, [0, 0, 3], u, noDb); assert.deepStrictEqual(fr.tickets, [4, 4], 'neutralising an enemy flag drains the loser too');
+  // Conquest: tickets fall 2 a second, slowed by the flags held; a death takes 1; the enemy base opens after 5 minutes
+  const { tickConquest, checkWinCondition } = require('../game/roundtimer');
+  const cq = { ...fr, mode: 3, flags: [0, 1, 0, 0, -1], tickets: [999, 999], upTick: 0, slow: [0, 0] };
+  tickConquest(cq); assert.deepStrictEqual(cq.tickets, [997, 997], 'first second: both drop');
+  tickConquest(cq); tickConquest(cq); tickConquest(cq); // team 0 holds 3 flags -> a drop every 4 s, team 1 holds 1 -> every 2 s
+  assert.deepStrictEqual(cq.tickets, [997, 995], 'flags slow the drain');
+  assert.strictEqual(checkWinCondition(cq), false);
+  assert.strictEqual(HANDLERS[SUB.FLAG](cq, f1, [0, 0, 0], u, noDb), null, 'enemy base locked for 5 minutes');
+  cq.upTick = 300000; cq.flags = [0, 1, -1, -1, -1];
+  out = HANDLERS[SUB.FLAG](cq, f1, [0, 0, 0], u, noDb); assert.strictEqual(cq.flags[0], -1, 'enemy base neutralised after 5 minutes');
+  assert.strictEqual(cq.state, 1, 'the capture ended the match'); cq.state = 2;
+  assert.strictEqual(checkWinCondition(cq), true, 'a team without flags loses');
+  cq.flags = [0, 1, -1, -1, -1]; cq.tickets = [0, 5]; assert.strictEqual(checkWinCondition(cq), true, 'a pool at 0 ends it');
   // GM room commands act on the match the GM stands in
   const { getChannel } = require('../game/state');
   const { handleGmCommand } = require('../game/gm');
