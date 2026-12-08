@@ -6,7 +6,7 @@
     "db": { "host": "127.0.0.1", "port": 3306, "user": "root", "password": "", "database": "wres2" },
     "authServerIp": "127.0.0.1",
     "serverKey": "AlterEmuV5.0.1",
-    "serverName": "Spain",
+    "serverName": "My Server",
     "serverIp": "127.0.0.1"
   }
 }
