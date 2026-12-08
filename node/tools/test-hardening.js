@@ -69,7 +69,7 @@ const internal = Object.assign(new EventEmitter(), { ended: false, remoteAddress
 internalHandlers[0x1000](internal, { blocks: ['1', 'wrong-key', 'Evil ', '1.2.3.4', '5340', '0'] });
 assert.ok(internal.ended);
 const good = Object.assign(new EventEmitter(), { replies: [], end() {}, sendPacket(id, f) { this.replies.push([id, f]); } });
-internalHandlers[0x1000](good, { blocks: ['1', config.game.serverKey, 'Spain ', '127.0.0.1', '5340', '0'] });
+internalHandlers[0x1000](good, { blocks: ['1', config.game.serverKey, 'My Server ', '127.0.0.1', '5340', '0'] });
 assert.strictEqual(good.replies[0][1][0], 1);
 
 // PlayerDamage: weapon must be in the loadout, hits are rate-capped, knife needs range

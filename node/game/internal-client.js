@@ -13,7 +13,7 @@ const SESSION_TTL_MS = 10 * 60 * 1000; // login -> game connect takes seconds
 const pendingSessions = new Map();
 
 // Website sign-on tokens from the same push: token -> { userId, username, displayname, at }. One per account (a new
-// login replaces it), reusable until then so the CLAN button works on every click; read by game/web.js.
+// login replaces it), reusable until then so a website link opened from the game works on every click; read by game/web.js.
 const WEB_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const webTokens = new Map();
 

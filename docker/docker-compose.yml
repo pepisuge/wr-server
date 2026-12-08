@@ -27,7 +27,6 @@ services:
       - ../sql/14-px-buyable.sql:/docker-entrypoint-initdb.d/14-px-buyable.sql:ro
       - ../sql/17-referral.sql:/docker-entrypoint-initdb.d/17-referral.sql:ro
       - ../sql/18-ban-reason.sql:/docker-entrypoint-initdb.d/18-ban-reason.sql:ro
-      - ../sql/19-unlock-weapons.sql:/docker-entrypoint-initdb.d/19-unlock-weapons.sql:ro
       - ../sql/20-maps-client22.sql:/docker-entrypoint-initdb.d/20-maps-client22.sql:ro
       - ./db-users.sh:/docker-entrypoint-initdb.d/99-db-users.sh:ro
     healthcheck:
