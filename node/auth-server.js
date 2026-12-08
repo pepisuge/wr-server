@@ -15,7 +15,7 @@ function logPacket(label, pkt) {
 }
 
 // clientFacing: per-IP connection cap and packet budget (lib/xor-socket.js); the internal channel has neither.
-function startListener(port, keys, label, handlers = {}, clientFacing = false) {
+function startListener(port, keys, label, handlers = {}, clientFacing = false, host = undefined) {
   const server = net.createServer((socket) => {
     console.log(`${label}: connection from ${socket.remoteAddress}:${socket.remotePort}`);
     if (clientFacing && !admitConnection(socket)) return;
@@ -38,17 +38,25 @@ function startListener(port, keys, label, handlers = {}, clientFacing = false) {
     socket.on('close', () => console.log(`${label}: disconnected`));
     socket.on('error', (err) => console.log(`${label}: socket error: ${err.message}`));
   });
-  server.listen(port, () => console.log(`${label}: listening on ${port}`));
+  server.listen(port, host, () => console.log(`${label}: listening on ${host || ''}:${port}`));
   return server;
 }
 
+// The internal channel hands every login's session and website token to whoever registers with the key, so it stays on
+// loopback unless WR_INTERNAL_HOST says otherwise (Docker), and never with the key published in config.json.
+const INTERNAL_HOST = process.env.WR_INTERNAL_HOST || '127.0.0.1';
+const DEFAULT_KEY = 'AlterEmuV5.0.1';
+
 async function main() {
+  if (!/^(127\.|::1$|localhost$)/.test(INTERNAL_HOST) && config.game.serverKey === DEFAULT_KEY) {
+    throw new Error(`WR_INTERNAL_HOST=${INTERNAL_HOST} needs a private GAME_SERVER_KEY (the default one is public)`);
+  }
   const db = createPool(config.auth.db);
   await db.query('SELECT 1');
   console.log('Authorization server: DB ok.');
 
   const login = startListener(PORTS.login, XOR.external, 'Login', createHandlers(db), true);
-  const internal = startListener(PORTS.internal, XOR.internalAuth, 'Internal', internalHandlers);
+  const internal = startListener(PORTS.internal, XOR.internalAuth, 'Internal', internalHandlers, false, INTERNAL_HOST);
 
   onShutdown('Authorization server', async () => {
     login.close();
