@@ -522,6 +522,27 @@ const { users } = require('../game/state');
     users.delete(702);
   }
 
+  // Website: an oversized body is cut off (the connection closes) instead of being read into memory
+  {
+    const { startWeb } = require('../game/web');
+    const web = startWeb(null, null, 0);
+    await new Promise((r) => web.once('listening', r));
+    const sent = await new Promise((resolve) => {
+      const s = require('net').connect(web.address().port, '127.0.0.1', () => {
+        s.write('POST /login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n');
+        const chunk = Buffer.concat([Buffer.from('10000\r\n'), Buffer.alloc(0x10000, 'a'), Buffer.from('\r\n')]);
+        let n = 0;
+        const write = () => { while (!s.destroyed && n < 2000 && s.write(chunk)) n++; };
+        s.on('drain', write);
+        s.on('error', () => {});
+        s.on('close', () => resolve(n));
+        write();
+      });
+    });
+    web.close();
+    assert.ok(sent < 2000, `server kept reading a ${sent * 64} KB body`);
+  }
+
   process.stdout.write('test-hardening: ok\n');
 })().catch((err) => {
   process.stderr.write(err.stack + '\n');
