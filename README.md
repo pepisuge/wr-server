@@ -14,7 +14,7 @@ Two processes: `auth-server.js` (login / server list) and `game-server.js` (room
 ## Project status
 
 > [!IMPORTANT]
-> Estimated completion per area, measured against the real client (**Client 22**). Last update: **2026-12-08**.
+> Estimated completion per area, measured against the real client (**client 22 (20081102)**). Last update: **2026-12-08**.
 > "Done" means tested live with the real client, not only ported. Gaps link to their issue.
 
 | Area | Progress | Works | Missing |
@@ -84,7 +84,7 @@ and `node tools/test-gamesubs.js`. CI runs all of them (the last two against the
 
 ## Client
 
-Players use their own unmodified client 22, pointed at the server through the hosts file (`login.warrock.net`). Client mods are not part of this repository.
+Players use their own unmodified client 22 (20081102: the build to look for), pointed at the server through the hosts file (`login.warrock.net`). Client mods are not part of this repository.
 
 ## Contributing
 Humans and AI agents are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Use the issue templates for bugs and ideas.
