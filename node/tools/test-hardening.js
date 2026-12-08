@@ -136,8 +136,10 @@ const { users } = require('../game/state');
     const s = { remoteAddress: '5.5.5.5', localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
     await createLoginHandlers(db)[0x1100](s, { blocks: ['0', '0', 'user', 'goodpw'] });
     assert.strictEqual(s.reply, 1, 'legacy hash still accepted');
-    await new Promise((r) => setTimeout(r, 300)); // upgrade is fire-and-forget
-    const upd = queries.find(([sql]) => sql.startsWith('UPDATE users SET password'));
+    // The upgrade is fire-and-forget and scrypt's cost varies by machine: wait for it (up to 5 s), not a fixed delay.
+    const findUpd = () => queries.find(([sql]) => sql.startsWith('UPDATE users SET password'));
+    for (let i = 0; i < 100 && !findUpd(); i++) await new Promise((r) => setTimeout(r, 50));
+    const upd = findUpd();
     assert.ok(upd && upd[1][1].startsWith('$s1$') && upd[1][1].length === 26, 'upgraded to the current scrypt scheme');
     assert.strictEqual(upd[1][0], await hashPassword('goodpw', upd[1][1]));
     const upgraded = { ...row, password: upd[1][0], passwordsalt: upd[1][1] };
