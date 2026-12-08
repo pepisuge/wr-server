@@ -6,7 +6,8 @@ const crypto = require('crypto');
 const { hashPassword, newScryptSalt, sameHash, isBanned, hashForUnknownUser, rehashIfOld } = require('../auth/handlers');
 const clan = require('./clan');
 const { loadUserDetails, levelForXp } = require('./progression');
-const { webTokenUser } = require('./internal-client');
+const { webTokenUser, isAuthLinked } = require('./internal-client');
+const { users } = require('./state');
 const emblems = require('./emblems');
 const referral = require('./referral');
 
@@ -402,6 +403,11 @@ async function route(req, res, db, authDb) {
 
   if (path === '/' && !post) {
     return send(res, 200, page('Welcome', `<div class="box"><p>Account, clan and clan wars for the ${esc(serverName)} game server.</p><p>${s ? '<a href="/clan">Manage your clan</a>' : '<a href="/register">Create an account</a> &middot; <a href="/login">Login</a>'}</p></div>`, s));
+  }
+  // Public, read-only: lets a static site (any origin) show online/offline and the player count.
+  if (path === '/status' && !post) {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ name: serverName, online: isAuthLinked(), players: users.size }));
   }
   if (path === '/register') return post ? register(req, res, db, authDb, ip) : registerPage(res);
   if (path === '/login') return post ? login(req, res, authDb, ip) : loginPage(res);
