@@ -354,15 +354,73 @@ const { users } = require('../game/state');
     assert.deepStrictEqual(ref.extendPremium({ premium: 3, premium_expiredate: now - 1 }, 3, now), { premium: 1, premium_expiredate: now + 3 * 86400 }, 'expired Gold -> Bronze from now');
   }
 
-  // Emblem uploads: PNG/JPEG/BMP only, size and dimensions capped
+  // Emblem uploads: fully decoded (PNG, BMP) and rebuilt as our own 32x32 BMP; anything else refused
   {
-    const { checkUpload, galleryEmblem, imageInfo } = require('../game/emblems');
-    const png = (w, h) => { const b = Buffer.alloc(33); b.writeUInt32BE(0x89504e47, 0); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
-    assert.strictEqual(checkUpload(png(32, 32)), undefined, '32x32 PNG accepted');
-    assert.ok(checkUpload(png(4000, 32)), 'too wide refused');
-    assert.ok(checkUpload(Buffer.from('<svg onload=alert(1)>')), 'not an image refused');
-    assert.ok(checkUpload(Buffer.alloc(70 * 1024, 0x42)), 'too large refused');
-    assert.deepStrictEqual(imageInfo(galleryEmblem(0)), { type: 'image/bmp', w: 32, h: 32 });
+    const zlib = require('zlib');
+    const { prepareUpload } = require('../game/emblems');
+    const chunk = (type, d) => {
+      const b = Buffer.alloc(12 + d.length);
+      b.writeUInt32BE(d.length, 0);
+      b.write(type, 4, 'latin1');
+      d.copy(b, 8);
+      b.writeUInt32BE(zlib.crc32(b.subarray(4, 8 + d.length)), 8 + d.length);
+      return b;
+    };
+    // rows: Buffers of packed pixels; filter cycles 0..4 so every unfilter path runs (filter applied for real below)
+    const png = (w, h, depth, color, rows, extra = []) => {
+      const bpp = Math.max(1, (({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 })[color] * depth) / 8);
+      const lines = rows.map((r, y) => {
+        const f = y % 5;
+        const prev = rows[y - 1] || Buffer.alloc(r.length);
+        const out = Buffer.alloc(r.length + 1);
+        out[0] = f;
+        for (let i = 0; i < r.length; i++) {
+          const a = i >= bpp ? r[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+          const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+          const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f];
+          out[i + 1] = (r[i] - pred) & 0xff;
+        }
+        return out;
+      });
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = depth; ihdr[9] = color;
+      return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), ...extra,
+        chunk('IDAT', zlib.deflateSync(Buffer.concat(lines))), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const pixel = (bmp, x, y) => { const o = 54 + (31 - y) * 96 + x * 3; return [bmp[o + 2], bmp[o + 1], bmp[o]]; };
+
+    // 64x64 RGBA: left half red, right half fully transparent (-> background 40,41,42)
+    const rgba = Array.from({ length: 64 }, () => Buffer.concat(Array.from({ length: 64 }, (_, x) => Buffer.from(x < 32 ? [200, 10, 20, 255] : [0, 255, 0, 0]))));
+    const a = prepareUpload(png(64, 64, 8, 6, rgba));
+    assert.ok(a.data && a.data.length === 54 + 96 * 32 && a.data.toString('latin1', 0, 2) === 'BM', 'PNG rebuilt as a 32x32 BMP');
+    assert.deepStrictEqual(pixel(a.data, 3, 5), [200, 10, 20]);
+    assert.deepStrictEqual(pixel(a.data, 30, 20), [40, 41, 42], 'transparent -> background');
+
+    // 16x16 palette, 4 bits per pixel: index 1 (blue) on even columns, 0 (white) on odd
+    const pal = chunk('PLTE', Buffer.from([255, 255, 255, 0, 0, 255]));
+    const idx = Array.from({ length: 16 }, () => Buffer.alloc(8, 0x10));
+    const b = prepareUpload(png(16, 16, 4, 3, idx, [pal]));
+    assert.deepStrictEqual(pixel(b.data, 0, 0), [0, 0, 255], 'palette 4-bit');
+    assert.deepStrictEqual(pixel(b.data, 2, 0), [255, 255, 255]);
+
+    // 24-bit BMP, bottom-up, 10x10 green
+    const bm = Buffer.alloc(54 + 32 * 10);
+    bm.write('BM', 0); bm.writeUInt32LE(bm.length, 2); bm.writeUInt32LE(54, 10); bm.writeUInt32LE(40, 14);
+    bm.writeInt32LE(10, 18); bm.writeInt32LE(10, 22); bm.writeUInt16LE(1, 26); bm.writeUInt16LE(24, 28);
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 10; x++) bm.set([0, 180, 0], 54 + y * 32 + x * 3);
+    assert.deepStrictEqual(pixel(prepareUpload(bm).data, 31, 31), [0, 180, 0], 'BMP decoded');
+
+    // refused: not an image, a bad CRC, truncated, a zip bomb, too big, JPEG; a polyglot keeps none of its tail
+    const good = png(64, 64, 8, 6, rgba);
+    const badCrc = Buffer.from(good); badCrc[40] ^= 1;
+    const bomb = Buffer.concat([good.subarray(0, 33), chunk('IDAT', zlib.deflateSync(Buffer.alloc(5e6))), chunk('IEND', Buffer.alloc(0))]);
+    for (const [bad, why] of [[Buffer.from('<svg onload=alert(1)>'), 'svg'], [badCrc, 'bad CRC'], [good.subarray(0, good.length - 20), 'truncated'],
+      [bomb, 'inflates past the image size'], [png(1100, 16, 8, 6, Array.from({ length: 16 }, () => Buffer.alloc(4400))), 'too wide'],
+      [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]), 'JPEG'], [Buffer.alloc(70 * 1024, 0x42), 'too large']]) {
+      assert.ok(prepareUpload(bad).error, `refused: ${why}`);
+    }
+    const poly = prepareUpload(Buffer.concat([good, Buffer.from('<script>alert(1)</script>')]));
+    assert.ok(!poly.data.includes('<script>'), 'only pixels survive');
   }
 
   // Website sign-on tokens: well-formed only, one per account (a new login replaces the old one)

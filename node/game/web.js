@@ -292,7 +292,7 @@ ${incoming.length ? `<table><tr><th>Challenged by</th><th>W/D/L</th><th></th></t
       `<label><input type="radio" name="emblem" value="g${n}"${current && Number(current[1]) === n ? ' checked' : ''}> <img class="emblem" src="/emblem/g${n}.bmp" alt=""></label>`).join('');
     body += `<div class="box gallery"><h1>Emblem</h1>${form('/clan', `<input type="hidden" name="action" value="emblem">${radios}`, 'Use this emblem', s.csrf)}
 <form method="post" action="/clan/emblem" enctype="multipart/form-data"><input type="hidden" name="csrf" value="${s.csrf}">
-<label for="file">Or upload your own: PNG, JPEG or BMP, up to ${emblems.MAX_UPLOAD / 1024} KB, 32x32 looks best</label><input id="file" name="file" type="file" accept="image/png,image/jpeg,image/bmp">
+<label for="file">Or upload your own: PNG or BMP, up to ${emblems.MAX_UPLOAD / 1024} KB, 32x32 looks best</label><input id="file" name="file" type="file" accept="image/png,image/bmp">
 <p><button>Upload</button></p></form></div>`;
   }
   body += `<div class="box">${u.clanRank === clan.RANK.MASTER ? act(s, 'disband', 'Disband the clan', '', 'danger') + ' <span class="muted">Hand the clan to someone else first if you want to leave it.</span>' : act(s, 'leave', 'Leave the clan', '', 'danger')}</div>`;
@@ -374,7 +374,8 @@ async function uploadEmblem(req, res, db, s) {
   }
   if (String(parts.csrf || '') !== s.csrf) return flash(res, s, { text: 'Session expired, try again.' });
   const u = await player(db, s);
-  const err = emblems.checkUpload(parts.file) || clan.setEmblem(db, u, 'u', Buffer.from(parts.file));
+  const img = emblems.prepareUpload(parts.file);
+  const err = img.error || clan.setEmblem(db, u, 'u', img.data);
   flash(res, s, { text: err || EMBLEM_CHANGED, ok: !err });
 }
 
