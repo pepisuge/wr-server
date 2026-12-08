@@ -28,6 +28,7 @@ services:
       - ../sql/17-referral.sql:/docker-entrypoint-initdb.d/17-referral.sql:ro
       - ../sql/18-ban-reason.sql:/docker-entrypoint-initdb.d/18-ban-reason.sql:ro
       - ../sql/20-maps-client22.sql:/docker-entrypoint-initdb.d/20-maps-client22.sql:ro
+      - ../sql/21-password-salt.sql:/docker-entrypoint-initdb.d/21-password-salt.sql:ro
       - ./db-users.sh:/docker-entrypoint-initdb.d/99-db-users.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]

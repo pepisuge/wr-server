@@ -138,7 +138,7 @@ const { users } = require('../game/state');
     assert.strictEqual(s.reply, 1, 'legacy hash still accepted');
     await new Promise((r) => setTimeout(r, 300)); // upgrade is fire-and-forget
     const upd = queries.find(([sql]) => sql.startsWith('UPDATE users SET password'));
-    assert.ok(upd && upd[1][1].startsWith('$') && upd[1][1].length === 10, 'upgraded to a scrypt salt');
+    assert.ok(upd && upd[1][1].startsWith('$s1$') && upd[1][1].length === 26, 'upgraded to the current scrypt scheme');
     assert.strictEqual(upd[1][0], await hashPassword('goodpw', upd[1][1]));
     const upgraded = { ...row, password: upd[1][0], passwordsalt: upd[1][1] };
     const login2 = createLoginHandlers({ query: async () => [[upgraded]] })[0x1100];
@@ -147,6 +147,37 @@ const { users } = require('../game/state');
     assert.strictEqual(t.reply, 1, 'scrypt hash accepted');
     await login2(t, { blocks: ['0', '0', 'user', 'wrongpw'] });
     assert.strictEqual(t.reply, 72020, 'scrypt hash rejects a wrong password');
+
+    // The intermediate scheme ('$' + 9 chars, Node's default scrypt cost) still logs in and is rehashed too
+    const oldSalt = '$abcdefghi';
+    const mid = { ...row, passwordsalt: oldSalt, password: (await require('util').promisify(crypto.scrypt)('goodpw', oldSalt, 32)).toString('hex') };
+    const q2 = [];
+    const u = { remoteAddress: '5.5.5.7', localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
+    await createLoginHandlers({ query: async (sql, args) => (q2.push([sql, args]), [[mid]]) })[0x1100](u, { blocks: ['0', '0', 'user', 'goodpw'] });
+    assert.strictEqual(u.reply, 1, 'old scrypt scheme accepted');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(q2.some(([sql, args]) => sql.startsWith('UPDATE users SET password') && args[1].startsWith('$s1$')), 'old scrypt scheme rehashed');
+  }
+
+  // No account probing: an unknown username gets the wrong-password answer (72020), not "no such user" (72010)
+  {
+    const s = { remoteAddress: '6.6.6.6', localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
+    await createLoginHandlers({ query: async () => [[]] })[0x1100](s, { blocks: ['0', '0', 'nobody', 'whatever'] });
+    assert.strictEqual(s.reply, 72020, 'unknown user answered like a wrong password');
+  }
+
+  // Per-account limit: 20 failures on one username from 20 IPs lock it, even for the right password from a new IP
+  {
+    const target = { ...row };
+    const acc = createLoginHandlers({ query: async () => [[target]] })[0x1100];
+    const tryAs = async (ip, user, pw) => {
+      const s = { remoteAddress: ip, localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
+      await acc(s, { blocks: ['0', '0', user, pw] });
+      return s.reply;
+    };
+    for (let i = 0; i < 20; i++) await tryAs(`10.0.0.${i}`, 'victim', 'bad');
+    assert.strictEqual(await tryAs('10.0.1.1', 'victim', 'goodpw'), 72020, 'account locked after 20 failures from many IPs');
+    assert.strictEqual(await tryAs('10.0.1.1', 'someoneelse', 'goodpw'), 1, 'other accounts unaffected');
   }
 
   // Duplicate login race: two sessions of the same account authorizing at the same time -> only one gets in
