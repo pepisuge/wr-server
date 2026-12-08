@@ -343,7 +343,11 @@ function handleRoomJoin(socket, pkt) {
     socket.sendPacket(ROOM_JOIN, [94010]); // GenericError
     return;
   }
-  if (room.hasPassword && room.password !== password) {
+  // Guessing room passwords: 5 wrong ones a minute, then every password is "wrong" until the minute is over.
+  const now = Date.now();
+  u.roomPassFails = (u.roomPassFails ?? []).filter((t) => now - t < 60000);
+  if (room.hasPassword && (u.roomPassFails.length >= 5 || room.password !== password)) {
+    if (u.roomPassFails.length < 5) u.roomPassFails.push(now);
     socket.sendPacket(ROOM_JOIN, [94030]); // InvalidPassword
     return;
   }

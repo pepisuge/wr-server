@@ -10,6 +10,8 @@ const COUPON = 0x7910;
 
 // code -> { id, code, uses, dinarReward, itemReward: [{code, days}] }
 const coupons = new Map();
+const MAX_FAILS = 5;
+const FAIL_WINDOW_MS = 10 * 60 * 1000;
 
 async function loadCoupons(db) {
   const [rows] = await db.query('SELECT id, code, uses, dinarreward, itemreward FROM coupons');
@@ -43,9 +45,16 @@ function handleCoupon(db) {
     const u = socket.user;
     if (!u) return;
 
+    // Guessing codes: after MAX_FAILS wrong ones in FAIL_WINDOW_MS every code answers "invalid" until the window ends.
+    const now = Date.now();
+    u.couponFails = (u.couponFails ?? []).filter((t) => now - t < FAIL_WINDOW_MS);
+    if (u.couponFails.length >= MAX_FAILS) return reply(socket, -2, 0);
     const code = pkt.blocks[0] || '';
     const coupon = coupons.get(code);
-    if (!coupon) return reply(socket, -2, 0); // invalid code
+    if (!coupon) {
+      u.couponFails.push(now);
+      return reply(socket, -2, 0); // invalid code
+    }
 
     if (coupon.uses === 0 || u.redeemedCoupons.has(coupon.id)) {
       return reply(socket, -1, 0); // out of uses (or: you already used this one - same wire code, no new one invented)
