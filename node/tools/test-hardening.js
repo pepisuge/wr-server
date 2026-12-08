@@ -136,8 +136,10 @@ const { users } = require('../game/state');
     const s = { remoteAddress: '5.5.5.5', localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
     await createLoginHandlers(db)[0x1100](s, { blocks: ['0', '0', 'user', 'goodpw'] });
     assert.strictEqual(s.reply, 1, 'legacy hash still accepted');
-    await new Promise((r) => setTimeout(r, 300)); // upgrade is fire-and-forget
-    const upd = queries.find(([sql]) => sql.startsWith('UPDATE users SET password'));
+    // The upgrade is fire-and-forget and scrypt's cost varies by machine: wait for it (up to 5 s), not a fixed delay.
+    const findUpd = () => queries.find(([sql]) => sql.startsWith('UPDATE users SET password'));
+    for (let i = 0; i < 100 && !findUpd(); i++) await new Promise((r) => setTimeout(r, 50));
+    const upd = findUpd();
     assert.ok(upd && upd[1][1].startsWith('$s1$') && upd[1][1].length === 26, 'upgraded to the current scrypt scheme');
     assert.strictEqual(upd[1][0], await hashPassword('goodpw', upd[1][1]));
     const upgraded = { ...row, password: upd[1][0], passwordsalt: upd[1][1] };
@@ -155,8 +157,9 @@ const { users } = require('../game/state');
     const u = { remoteAddress: '5.5.5.7', localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
     await createLoginHandlers({ query: async (sql, args) => (q2.push([sql, args]), [[mid]]) })[0x1100](u, { blocks: ['0', '0', 'user', 'goodpw'] });
     assert.strictEqual(u.reply, 1, 'old scrypt scheme accepted');
-    await new Promise((r) => setTimeout(r, 300));
-    assert.ok(q2.some(([sql, args]) => sql.startsWith('UPDATE users SET password') && args[1].startsWith('$s1$')), 'old scrypt scheme rehashed');
+    const rehashed = () => q2.some(([sql, args]) => sql.startsWith('UPDATE users SET password') && args[1].startsWith('$s1$'));
+    for (let i = 0; i < 100 && !rehashed(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(rehashed(), 'old scrypt scheme rehashed');
   }
 
   // No account probing: an unknown username gets the wrong-password answer (72020), not "no such user" (72010)
