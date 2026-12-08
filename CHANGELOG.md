@@ -5,21 +5,43 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
-- Website: white-label. Page titles, logo and home page show the server name (`WR_SERVER_NAME`) instead of "WarRock".
-- Maps: new `sql/20-maps-client22.sql` first. Map ids 37-39 are now the ones client 22 has (BlocHalloween, X-Velruf, Grendel) and the dump's rows 40-43, maps the client lacks, are gone.
-- The engine now targets an unmodified client 22: the client mod (`tools/client22-mod`) left this repository, and so did `sql/19` (weapons that need a modded items.bin; 15, 16 and 19 stay unused). The server name comes from `WR_SERVER_NAME` (default `My Server`, was `Spain`). `/giveitem` and `/giveroom` show the item at once, without a reconnect.
-- Bans: new `sql/18-ban-reason.sql` first. `/ban` and `/tempban` store the reason; a banned player can still sign in on the website but only sees an "account banned" page (until when, reason, level, clan), and a ban drops the account's unused game session and website token at once. Only the clan master can rename the clan (CB02). 5 wrong coupon codes in 10 minutes, or 5 wrong room passwords in a minute, refuse every code/password until the window ends.
-- Security: uploaded clan emblems are fully decoded (PNG, uncompressed BMP; JPEG no longer accepted) and rebuilt as a 32x32 BMP, so only pixels reach the game clients; emblems uploaded earlier are rebuilt at startup (or fall back to the gallery). Uploads may now be up to 1024 px per side.
-- Security: Auth's internal channel (5012) listens on 127.0.0.1 unless `WR_INTERNAL_HOST` is set, and refuses any other address with the default `GAME_SERVER_KEY`. **Docker: add `GAME_SERVER_KEY` to `docker/.env`** (see `.env.example`). The website stops reading a request body over its limit (an endless body used to fill the game server's memory) and, with `WR_TRUST_PROXY=1` behind a reverse proxy, takes the client IP from `X-Forwarded-For` and sets a `Secure` cookie on HTTPS.
-- Security: client packets with more than 128 fields or a field over 256 characters disconnect (some fields are relayed to other players' clients); game packets before Authorization and a second Authorization on one connection are ignored; a player can no longer create two clans at once (game + website) for one charge.
-- Referral: "Invited by" at registration; every level the invited player gains gives both 3 days of Bronze premium (max 3 rewarded invites per inviter, none for accounts sharing an IP). New `sql/17-referral.sql` first.
-- Vehicles and artillery (Urban Ops / Battle Group): enter, change seat, leave, repair, damage to and from vehicles, destruction kills the crew, respawn after the vehicle's interval (#5). Vehicles also take environment damage (crashes, by vehicle in water: ships unharmed, every land and air vehicle destroyed at once, the crew dies with it. Run over by a vehicle: the kill goes to the driver (found from the UDP vehicle frames), no friendly fire. A client that loads the map late is sent the Spawn of the players already in (their class), which it had dropped). Drowning: 25% of the health per second with an empty breath bar (the client sends a Heal tick, no damage of its own). Data from the existing `vehicletypes`, `vehicleseats`, `vehicleweapons`, `map_vehicles` tables.
+## v0.2.0 (2026-12-08)
 
-- Auth gives each game server the first free id (21 and 102 skipped: client 22 shows 21 as the trainee server and hides 102), not an ever-growing counter.
+The engine now targets an **unmodified client 22**: client mods are no longer part of this repository.
 
-- Conquest (mode 3, #4): 999 tickets per team falling with time, slowed by the flags held; the enemy base opens after 5 minutes; a team without flags loses. Flags: capture (156), 3 points for a first capture, flags and points in the scoreboard and the end-of-match table (#4, Conquest not finished). A client that loads its map late is now sent the spawns, flags and vehicle seats it missed.
+### Upgrading from v0.1.0
+- Apply `sql/17-referral.sql`, `sql/18-ban-reason.sql` and `sql/20-maps-client22.sql`, in this order (15, 16 and 19 are unused).
+- Docker: add `GAME_SERVER_KEY`, `AUTH_DB_PASSWORD` and `GAME_DB_PASSWORD` to `docker/.env` (see `.env.example`). The servers now connect as `wr_auth` / `wr_game` with only the grants they need (#88). `docker/db-users.sh` creates those accounts only on a new database volume: on an existing one, run it once by hand.
+- The server name comes from `WR_SERVER_NAME` (default `My Server`). The hardcoded `Spain` is gone.
+- The website goes behind an HTTPS reverse proxy: set `WR_TRUST_PROXY=1` there.
 
-- Development: `WR_HOTRELOAD=1` reloads the game logic on file change; GM room commands `/tickets`, `/flag`, `/sethp`.
+### Game
+- Vehicles and artillery (Urban Ops / Battle Group, #5): enter, change seat, leave, repair, damage to and from vehicles. Destruction kills the crew, and vehicles respawn after their interval. Vehicles also take crash and water damage: ships are unharmed, and land and air vehicles are destroyed at once with their crew. A player run over by a vehicle counts as a kill for the driver, with no friendly fire. Data comes from the existing `vehicletypes`, `vehicleseats`, `vehicleweapons` and `map_vehicles` tables.
+- Drowning: an empty breath bar costs 25% of the health per second.
+- Conquest (mode 3, #4): 999 tickets per team, falling with time and slowed by the flags a team holds. The enemy base opens after 5 minutes, and a team with no flags loses. Flag captures (156) score 3 points for a first capture and show in the scoreboard and the end-of-match table.
+- A client that loads its map late now gets the spawns, flags and vehicle seats it missed.
+- Maps: ids 37-39 match client 22 (BlocHalloween, X-Velruf, Grendel). The dump's rows 40-43, maps the client lacks, are gone.
+- Referral: players can enter "Invited by" at registration. Each level the invited player gains gives both players 3 days of Bronze premium, up to 3 rewarded invites per inviter and none for accounts that share an IP.
+- Bans: `/ban` and `/tempban` store a reason. A ban drops the account's unused game session and website token at once.
+- Only the clan master can rename the clan (CB02).
+- `/giveitem` and `/giveroom` show the item at once, without a reconnect.
+- Auth gives each game server the first free id. It skips 21, which client 22 shows as the trainee server, and 102, which it hides.
+
+### Security
+- Auth's internal channel (5012) listens on 127.0.0.1 unless `WR_INTERNAL_HOST` is set, and refuses any other address while `GAME_SERVER_KEY` is still the default.
+- The website stops reading a request body over its limit. Behind a proxy with `WR_TRUST_PROXY=1`, it takes the client IP from `X-Forwarded-For` and marks the cookie `Secure` on HTTPS.
+- A client packet with more than 128 fields, or with a field over 256 characters, disconnects the client. Game packets sent before Authorization are ignored, and so is a second Authorization on the same connection.
+- A player can no longer create two clans at once, in game and on the website, for a single charge.
+- 5 wrong coupon codes in 10 minutes, or 5 wrong room passwords in a minute, lock out codes or passwords until the window ends.
+- Clan emblem uploads are fully decoded (PNG or uncompressed BMP; JPEG is no longer accepted) and rebuilt as a 32x32 BMP, so only pixels reach game clients. Emblems uploaded earlier are rebuilt at startup. Uploads can now be up to 1024 px per side.
+
+### Website
+- White-label: page titles, the logo and the home page show the server name.
+- Banned accounts can still sign in, but only see an "account banned" page with the end date, reason, level and clan.
+
+### Development
+- `WR_HOTRELOAD=1` reloads the game logic when a file changes.
+- New GM room commands: `/tickets`, `/flag`, `/sethp`.
 
 ## v0.1.0 (2026-11-16)
 
