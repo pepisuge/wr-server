@@ -43,10 +43,11 @@ cd node && npm install
 node auth-server.js
 node game-server.js
 ```
-Without Docker: load `WarRock-Chapter-1-Server/Databases/*.SQL` (`git submodule update --init`), then every `sql/*.sql` into `wres2`, in numeric order (15, 16 and 19 are unused).
+First download the upstream dumps (schema and reference data, not redistributed here): `node node/tools/fetch-upstream-db.js` puts them in `sql/upstream/`.
+Without Docker: load `sql/upstream/LoginServer.SQL` and `GameServer.SQL`, then every `sql/*.sql` into `wres2`, in numeric order (15, 16 and 19 are unused).
 **Warning:** the upstream dumps contain `USE` + `DROP TABLE`, so they wipe an existing `masterserver`/`wres2`; back up first.
 
-With Docker (from the repo root, after `git submodule update --init` and `cp docker/.env.example docker/.env`):
+With Docker (from the repo root, after the download above and `cp docker/.env.example docker/.env`):
 `docker compose -f docker/docker-compose.yml up -d --build`. Set `SERVER_IP` in `docker/.env` for LAN clients.
 
 Keeping it up: Docker restarts a crashed container and starts the stack again after a reboot (`restart: unless-stopped`); `docker ps` shows `unhealthy` when a port stops answering (Docker does not restart those by itself).
@@ -91,7 +92,7 @@ Humans and AI agents are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) and [A
 
 ## Credits
 The protocol and gameplay logic were ported from community emulators, used as a *specification*:
-[sweetriverfish/WarRock-Chapter-1-Server](https://github.com/sweetriverfish/WarRock-Chapter-1-Server) (git submodule, not modified)
+[sweetriverfish/WarRock-Chapter-1-Server](https://github.com/sweetriverfish/WarRock-Chapter-1-Server) (its DB dumps are downloaded at setup, pinned to one commit and checked; not modified, not redistributed)
 and ToXiiC Core by ToXiiC (<https://toxiicdev.net>, not included here). Thanks to their authors.
 
 ## Supporting the project

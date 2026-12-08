@@ -36,10 +36,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
       - name: Start the stack
         run: |
+          node node/tools/fetch-upstream-db.js
           cp docker/.env.example docker/.env
           docker compose -f docker/docker-compose.yml up -d --build --wait --wait-timeout 300
       - name: Schema check

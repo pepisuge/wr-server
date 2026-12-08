@@ -1,7 +1,10 @@
 # Portable MariaDB runtime + live database data - a downloaded binary
 # distribution and local DB state, not source. ~450MB, regenerate by
-# re-extracting MariaDB and reloading Databases/*.SQL from WarRock-Chapter-1-Server.
+# re-extracting MariaDB and reloading the upstream dumps (node/tools/fetch-upstream-db.js).
 mariadb-portable/
+
+# Upstream DB dumps, downloaded by node/tools/fetch-upstream-db.js (not ours to redistribute)
+sql/upstream/
 
 # npm dependencies - regenerate with `npm install` in node/ (package-lock.json is tracked).
 node_modules/
