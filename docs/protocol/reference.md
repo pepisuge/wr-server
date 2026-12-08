@@ -153,4 +153,4 @@ Good places to contribute:
 - **Invite sentinel edge case**: `roomId=0` is ambiguous while room 0 exists.
 - **Chat receive limit**: only the input limit (55) is known.
 - **Clan chat** log (`chat_private_clan`).
-- **Not verified live**: clans with the real client UI, clan war accept/decline, the Conquest base lock and end of match, a real client against the Docker stack (CI only checks that it boots and registers), `AmmoRecharge`, `Suicide`.
+- **Not verified live**: clans with the real client UI, the Conquest base lock and end of match, a real client against the Docker stack (CI only checks that it boots and registers), `AmmoRecharge`, `Suicide`.
