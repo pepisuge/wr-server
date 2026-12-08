@@ -69,6 +69,8 @@ async function main() {
     socket.setNoDelay(true); // avoid Nagle batching consecutive sends (room join, gunfire) into a laggy single flush
     wrapSocket(socket, XOR.external, (pkt) => {
       logPacket('Game IN', pkt);
+      // Before Authorization only the pre-login packets: every other handler assumes socket.user.
+      if (!socket.user && pkt.id !== 0x6100 && pkt.id !== 0x6200) return;
       const handler = handlers[pkt.id];
       // A rejected/thrown handler must never crash the whole process over
       // one bad packet - it did exactly that twice: once from an async DB

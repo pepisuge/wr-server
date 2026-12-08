@@ -86,6 +86,7 @@ function createHandlers(db) {
   // (PLAYER_AUTHORIZATION, see internal-client.js) for this userId/username, and is single-use.
   // Displayname comes from Auth too. blocks[7] (AccessLevel) is ignored: GM rights come from user_details.is_gm.
   async function handleAuthorization(socket, pkt) {
+    if (socket.user) return; // one account per connection: a second one would leave the first registered as a ghost
     const userId = Number(pkt.blocks[0]);
     const username = pkt.blocks[2] || '';
     const sessionId = Number(pkt.blocks[4]);

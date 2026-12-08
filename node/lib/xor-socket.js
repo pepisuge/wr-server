@@ -2,6 +2,10 @@ const { xorBuffer, parsePacket, buildPacket } = require('./packet');
 const { DEBUG } = require('./log');
 
 const MAX_LINE = 64 * 1024;
+// Client packets: real ones have under 30 fields of at most ~80 characters (chat). Several handlers relay fields to
+// other players (invite message, room password, game sub payloads), whose old client copies them into fixed buffers.
+const MAX_FIELDS = 128;
+const MAX_FIELD_LEN = 256;
 // Client-facing limits (not the internal Auth<->Game channel). Real clients peak at ~5 packets/s per connection.
 // Behind Docker Desktop / a proxy every client shares one source IP: raise WR_MAX_CONN_PER_IP there.
 const MAX_PACKETS_PER_SEC = 50;
@@ -54,7 +58,13 @@ function wrapSocket(socket, keys, onPacket, maxPacketsPerSec = Infinity) {
         socket.destroy();
         return;
       }
-      onPacket(parsePacket(line));
+      const pkt = parsePacket(line);
+      if (maxPacketsPerSec !== Infinity && (pkt.blocks.length > MAX_FIELDS || pkt.blocks.some((b) => b.length > MAX_FIELD_LEN))) {
+        console.log(`disconnected ${socket.remoteAddress}: oversized packet id=${pkt.id}`);
+        socket.destroy();
+        return;
+      }
+      onPacket(pkt);
     }
     // A peer that never sends a newline would grow this forever; real packets are a few KB at most.
     if (buffer.length > MAX_LINE) socket.destroy();
