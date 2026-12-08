@@ -5,6 +5,8 @@ services:
     image: mariadb:10.11
     environment:
       MARIADB_ROOT_PASSWORD: ${DB_PASSWORD}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD in docker/.env}
+      GAME_DB_PASSWORD: ${GAME_DB_PASSWORD:?set GAME_DB_PASSWORD in docker/.env}
       # Default DB for the sql/0x scripts (they have no USE); the upstream dumps select their own.
       MARIADB_DATABASE: wres2
     volumes:
@@ -25,6 +27,7 @@ services:
       - ../sql/14-px-buyable.sql:/docker-entrypoint-initdb.d/14-px-buyable.sql:ro
       - ../sql/17-referral.sql:/docker-entrypoint-initdb.d/17-referral.sql:ro
       - ../sql/18-ban-reason.sql:/docker-entrypoint-initdb.d/18-ban-reason.sql:ro
+      - ./db-users.sh:/docker-entrypoint-initdb.d/99-db-users.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]
       interval: 5s
@@ -39,8 +42,8 @@ services:
     command: ["node", "auth-server.js"]
     environment:
       DB_HOST: db
-      DB_USER: root
-      DB_PASSWORD: ${DB_PASSWORD}
+      DB_USER: wr_auth
+      DB_PASSWORD: ${AUTH_DB_PASSWORD}
       # The internal channel (5012) is reachable only on the compose network: it is never published below.
       WR_INTERNAL_HOST: 0.0.0.0
       GAME_SERVER_KEY: ${GAME_SERVER_KEY:?set GAME_SERVER_KEY in docker/.env}
@@ -63,8 +66,8 @@ services:
     command: ["node", "game-server.js"]
     environment:
       DB_HOST: db
-      DB_USER: root
-      DB_PASSWORD: ${DB_PASSWORD}
+      DB_USER: wr_game
+      DB_PASSWORD: ${GAME_DB_PASSWORD}
       GAME_AUTH_HOST: auth
       GAME_SERVER_KEY: ${GAME_SERVER_KEY:?set GAME_SERVER_KEY in docker/.env}
       # IP the server list hands to clients: 127.0.0.1 = same machine only.

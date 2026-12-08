@@ -56,7 +56,7 @@ Protocol reference: [`docs/protocol`](docs/protocol/index.md), also published at
 
 | variable | what |
 |---|---|
-| `DB_HOST` / `DB_USER` / `DB_PASSWORD` | MariaDB for both servers |
+| `DB_HOST` / `DB_USER` / `DB_PASSWORD` | MariaDB account of this server (Docker: `wr_auth` / `wr_game` from `docker/db-users.sh`; bare metal: create them the same way, see that file for the grants) |
 | `GAME_AUTH_HOST` | where Game finds Auth's internal channel (5012) |
 | `GAME_SERVER_IP` | IP announced when Game registers (the server list itself uses the address the client reached Auth on) |
 | `GAME_SERVER_KEY` | shared Auth/Game key for the internal channel: **change it** on any reachable host (required by Docker) |
