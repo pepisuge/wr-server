@@ -40,7 +40,7 @@ cd node && npm install
 node auth-server.js
 node game-server.js
 ```
-Without Docker: load `WarRock-Chapter-1-Server/Databases/*.SQL` (`git submodule update --init`), then `sql/03`…`17` into `wres2`, in order (15 and 16 are still in open pull requests).
+Without Docker: load `WarRock-Chapter-1-Server/Databases/*.SQL` (`git submodule update --init`), then every `sql/*.sql` into `wres2`, in numeric order (15 and 16 are unused).
 **Warning:** the upstream dumps contain `USE` + `DROP TABLE`, so they wipe an existing `masterserver`/`wres2`; back up first.
 
 With Docker (from the repo root, after `git submodule update --init` and `cp docker/.env.example docker/.env`):
