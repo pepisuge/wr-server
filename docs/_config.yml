@@ -1,4 +1,9 @@
 title: wr-server
+url: https://pepisuge.github.io
+baseurl: /wr-server
+plugins:
+  - jekyll-seo-tag
+  - jekyll-sitemap
 description: Open-source WarRock private server in Node.js
 theme: minima
 header_pages:
