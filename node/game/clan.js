@@ -17,6 +17,7 @@
 const { users } = require('./state');
 const { ownsItem, buildItemlist } = require('./inventory');
 const { removeItem } = require('./shop');
+const emblems = require('./emblems');
 
 // Lazy on purpose (called from inside functions below, not required at
 // module top): chat.js requires gm.js, which requires rooms.js, which
@@ -104,7 +105,7 @@ async function loadClans(db) {
       dateCreation: r.date_creation,
       eslogan: r.eslogan,
       emblem: r.emblem,
-      emblemData: r.emblem_data,
+      emblemData: r.emblem_data && emblems.prepareUpload(r.emblem_data).data, // uploads stored before re-encoding: rebuilt, or dropped
     });
   }
 }
