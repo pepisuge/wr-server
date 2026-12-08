@@ -28,6 +28,12 @@ function addWebToken(token, user) {
   webTokens.set(token, { ...user, at: Date.now() });
 }
 
+// A banned account: its unused game session and website token stop working at once (the website re-checks the ban too).
+function forgetUser(userId) {
+  for (const [k, v] of pendingSessions) if (v.userId === userId) pendingSessions.delete(k);
+  for (const [k, v] of webTokens) if (v.userId === userId) webTokens.delete(k);
+}
+
 function takeSession(sessionId, userId, username) {
   const s = pendingSessions.get(sessionId);
   if (!s || s.userId !== userId || s.username.toLowerCase() !== username.toLowerCase() || Date.now() - s.at > SESSION_TTL_MS) return null;
@@ -73,4 +79,4 @@ function connectToAuthServer(config) {
   return socket;
 }
 
-module.exports = { connectToAuthServer, takeSession, pendingSessions, webTokenUser, addWebToken };
+module.exports = { connectToAuthServer, takeSession, pendingSessions, webTokenUser, addWebToken, forgetUser };

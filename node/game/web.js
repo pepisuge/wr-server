@@ -5,7 +5,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { hashPassword, newScryptSalt, sameHash, isBanned } = require('../auth/handlers');
 const clan = require('./clan');
-const { loadUserDetails } = require('./progression');
+const { loadUserDetails, levelForXp } = require('./progression');
 const { webTokenUser } = require('./internal-client');
 const emblems = require('./emblems');
 const referral = require('./referral');
@@ -166,7 +166,7 @@ async function login(req, res, authDb, ip) {
     note('login', ip);
     return loginPage(res, 'Wrong username or password.');
   }
-  if (await isBanned(authDb, user)) return loginPage(res, 'This account is banned.');
+  // A banned player still signs in, but only ever sees the banned page (route).
   signIn(req, res, Number(user.id), b.get('username'), user.displayname);
 }
 
@@ -183,6 +183,21 @@ function signIn(req, res, userId, username, displayname) {
   sessions.set(token, { userId, username, displayname, csrf: crypto.randomBytes(16).toString('hex'), expires: Date.now() + SESSION_TTL_MS });
   const secure = TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https' ? ' Secure;' : '';
   redirect(res, '/clan', { 'Set-Cookie': `wr_s=${token}; HttpOnly;${secure} SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}` });
+}
+
+// The ban as it stands now (a tempban that ran out is lifted by isBanned), or null. Checked on every signed-in clan
+// request, so a ban takes effect on an open website session too.
+async function banOf(authDb, userId) {
+  const [[row]] = await authDb.query('SELECT id, status, ban_until, ban_reason FROM users WHERE id = ?', [userId]);
+  return row && (await isBanned(authDb, row)) ? row : null;
+}
+
+async function bannedPage(res, db, s, ban) {
+  const [[d]] = await db.query('SELECT xp, kills, deaths, clanid FROM user_details WHERE id = ?', [s.userId]);
+  const c = d && clan.clans.get(Number(d.clanid));
+  const until = Number(ban.ban_until) > 0 ? `until ${new Date(Number(ban.ban_until) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'permanently';
+  const stats = d ? `<p>Level ${levelForXp(Number(d.xp))} &middot; ${d.xp} XP &middot; ${d.kills} kills / ${d.deaths} deaths${c ? ` &middot; clan ${esc(c.name)}` : ''}</p>` : '';
+  send(res, 403, page('Account banned', `<div class="box"><p class="err">${esc(s.displayname)}, this account is banned ${until}.</p>${ban.ban_reason ? `<p>Reason: ${esc(ban.ban_reason)}</p>` : ''}${stats}<p class="muted">You cannot play or manage a clan while the ban lasts.</p></div>`, s));
 }
 
 // Same order and points as the in-game clan ranking (clanExp: win 1000, draw 500, loss 250).
@@ -389,6 +404,8 @@ async function route(req, res, db, authDb) {
       return user ? signIn(req, res, user.userId, user.username, user.displayname) : redirect(res, '/login');
     }
     if (!s) return redirect(res, '/login');
+    const ban = await banOf(authDb, s.userId);
+    if (ban) return bannedPage(res, db, s, ban);
     return post ? clanAction(req, res, db, s) : clanPage(res, db, s);
   }
   // Anticheat testing: the maintainer's test client asks whether its account may run cheat simulations, so those only
@@ -401,6 +418,7 @@ async function route(req, res, db, authDb) {
   }
   if (path === '/clan/emblem' && post) {
     if (!s) return redirect(res, '/login');
+    if (await banOf(authDb, s.userId)) return redirect(res, '/clan');
     return uploadEmblem(req, res, db, s);
   }
   const gallery = /^\/emblem\/g(\d+)\.bmp$/.exec(path);
