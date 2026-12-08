@@ -26,6 +26,7 @@ services:
       - ../sql/13-cash-items-buyable.sql:/docker-entrypoint-initdb.d/13-cash-items-buyable.sql:ro
       - ../sql/14-px-buyable.sql:/docker-entrypoint-initdb.d/14-px-buyable.sql:ro
       - ../sql/17-referral.sql:/docker-entrypoint-initdb.d/17-referral.sql:ro
+      - ../sql/18-ban-reason.sql:/docker-entrypoint-initdb.d/18-ban-reason.sql:ro
       - ./db-users.sh:/docker-entrypoint-initdb.d/99-db-users.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p\"$$MARIADB_ROOT_PASSWORD\" --silent"]

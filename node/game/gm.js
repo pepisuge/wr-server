@@ -6,6 +6,7 @@ const { handleRoomSpectate, removeFromRoom, notifyLobbyAfterLeave, setMaster, RO
 const { endRound } = require('./roundtimer');
 const { getMap } = require('./maps');
 const { grantItem } = require('./shop');
+const { forgetUser } = require('./internal-client');
 
 // Bans and renames live in the login DB (masterserver): game-server.js hands this module that pool once at boot.
 let authDb = null;
@@ -224,8 +225,9 @@ async function cmdBan(socket, db, args) {
   const reason = args.slice(1).join(' ');
   if (!target) return reply(socket, 'Usage: /ban <player|id> [reason]');
 
-  const [result] = await authDb.query('UPDATE users SET status = 0, ban_until = 0 WHERE id = ?', [target.id]);
+  const [result] = await authDb.query('UPDATE users SET status = 0, ban_until = 0, ban_reason = ? WHERE id = ?', [reason.slice(0, 100), target.id]);
   if (result.affectedRows === 0) return reply(socket, `No account with id ${target.id}.`);
+  forgetUser(target.id);
   if (target.online) {
     reply(target.online.socket, `You have been banned.${reason ? ` Reason: ${reason}` : ''}`);
     target.online.socket.end();
@@ -238,7 +240,7 @@ async function cmdUnban(socket, db, args) {
   const target = resolveTarget(args[0]);
   if (!target) return reply(socket, 'Usage: /unban <player|id>');
 
-  const [result] = await authDb.query('UPDATE users SET status = 1, ban_until = 0 WHERE id = ?', [target.id]);
+  const [result] = await authDb.query("UPDATE users SET status = 1, ban_until = 0, ban_reason = '' WHERE id = ?", [target.id]);
   if (result.affectedRows === 0) return reply(socket, `No account with id ${target.id}.`);
   reply(socket, `Account ${target.id} unbanned.`);
 }
@@ -253,8 +255,9 @@ async function cmdTempBan(socket, db, args) {
   if (!target || !(hours > 0)) return reply(socket, 'Usage: /tempban <player|id> <hours> [reason]');
 
   const until = Math.floor(Date.now() / 1000) + Math.round(hours * 3600);
-  const [result] = await authDb.query('UPDATE users SET status = 0, ban_until = ? WHERE id = ?', [until, target.id]);
+  const [result] = await authDb.query('UPDATE users SET status = 0, ban_until = ?, ban_reason = ? WHERE id = ?', [until, reason.slice(0, 100), target.id]);
   if (result.affectedRows === 0) return reply(socket, `No account with id ${target.id}.`);
+  forgetUser(target.id);
   if (target.online) {
     reply(target.online.socket, `You have been banned for ${hours} hours.${reason ? ` Reason: ${reason}` : ''}`);
     target.online.socket.end();

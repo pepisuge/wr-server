@@ -543,6 +543,50 @@ const { users } = require('../game/state');
     assert.ok(sent < 2000, `server kept reading a ${sent * 64} KB body`);
   }
 
+  // Bans: the banned account's unused game session and website token stop working
+  {
+    const { addWebToken, webTokenUser, forgetUser } = require('../game/internal-client');
+    const tok = 'b'.repeat(32);
+    addWebToken(tok, { userId: 801, username: 'banme', displayname: 'BanMe' });
+    pendingSessions.set(4801, { userId: 801, username: 'banme', displayname: 'BanMe', at: Date.now() });
+    forgetUser(801);
+    assert.strictEqual(webTokenUser(tok), null, 'web token dropped');
+    assert.ok(!pendingSessions.has(4801), 'game session dropped');
+  }
+
+  // Guess limits: coupon codes and room passwords; clan rename (CB02) is the master's
+  {
+    const sent = [];
+    const mkSock = (u) => { const s = { sendPacket: (id, f) => sent.push([id, ...f]), end() {}, user: u }; u.socket = s; return s; };
+    const { loadCoupons, handleCoupon } = require('../game/coupon');
+    await loadCoupons({ query: async () => [[{ id: 1, code: 'GOOD', uses: -1, dinarreward: 0, itemreward: '' }]] });
+    const cu = { id: 802, money: 0, inventory: new Map(), redeemedCoupons: new Set() };
+    const cs = mkSock(cu);
+    for (let i = 0; i < 5; i++) handleCoupon(null)(cs, { blocks: [`BAD${i}`] });
+    sent.length = 0;
+    handleCoupon(null)(cs, { blocks: ['GOOD'] });
+    assert.deepStrictEqual(sent[0].slice(1), [-2, 0, 0], 'after 5 wrong codes even a valid one is refused');
+
+    const { handleRoomJoin } = require('../game/rooms');
+    const { getChannel } = require('../game/state');
+    getChannel(3).rooms.set(40, { id: 40, hasPassword: true, password: 'pw', players: new Map(), maxPlayers: 8, levelLimit: 0 });
+    const ru = { id: 803, sessionId: 4803, channel: 3, roomId: null, xp: 0 };
+    const rs = mkSock(ru);
+    for (let i = 0; i < 5; i++) handleRoomJoin(rs, { blocks: ['40', `x${i}`] });
+    sent.length = 0;
+    handleRoomJoin(rs, { blocks: ['40', 'pw'] });
+    assert.deepStrictEqual(sent[0].slice(1), [94030], 'after 5 wrong passwords the right one is refused too');
+    assert.strictEqual(ru.roomId, null);
+    getChannel(3).rooms.delete(40);
+
+    const clan = require('../game/clan');
+    clan.clans.set(78, { id: 78, name: 'Beta1', master: 1, members: 2 });
+    const member = { id: 804, displayname: 'Mem', clanId: 78, clanRank: clan.RANK.MEMBER, inventory: new Map([['CB02', { expireDate: Infinity }]]) };
+    clan.handleClanSystem({ query: async () => [{}] })(mkSock(member), { blocks: [String(clan.SUB.NICK_CHANGE), 'Hijack'] });
+    assert.strictEqual(clan.clans.get(78).name, 'Beta1', 'a member cannot rename the clan');
+    clan.clans.delete(78);
+  }
+
   process.stdout.write('test-hardening: ok\n');
 })().catch((err) => {
   process.stderr.write(err.stack + '\n');
