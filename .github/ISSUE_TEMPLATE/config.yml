@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Questions and help running a server
+    url: https://github.com/pepisuge/wr-server/discussions/categories/q-a
+    about: Setup, configuration and usage questions go to Discussions, not issues.
+  - name: Security vulnerability
+    url: https://github.com/pepisuge/wr-server/security/advisories/new
+    about: Report it privately, never in a public issue (see SECURITY.md).

@@ -1,5 +1,9 @@
 # wr-server
 
+[![CI](https://github.com/pepisuge/wr-server/actions/workflows/ci.yml/badge.svg)](https://github.com/pepisuge/wr-server/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/pepisuge/wr-server)](https://github.com/pepisuge/wr-server/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Open-source private server for **WarRock** (2008 FPS), written in plain Node.js (CommonJS, no build step).
 Two processes: `auth-server.js` (login / server list) and `game-server.js` (rooms, shop, clans, matches).
 

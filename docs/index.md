@@ -1,10 +1,11 @@
 ---
 layout: home
-title: Home
+title: WarRock private server in Node.js
+description: Open-source WarRock (Chapter 1, client 22) private server in Node.js, Docker-ready. Protocol reference included.
 ---
 
-**wr-server** is an open-source private server for WarRock (2008 FPS), written in plain Node.js.
-Login, lobby, rooms, full matches (FFA, TDM, Explosive) with real per-weapon damage, shop, coupons, clans and GM commands work against the real client.
+**wr-server** is an open-source private server for WarRock (2008 FPS), written in plain Node.js, for your own unmodified client 22.
+Login, lobby, rooms, full matches (FFA, TDM, Explosive, Conquest) with real per-weapon damage, vehicles and artillery, shop, coupons, clans and clan wars, a website, GM commands and server-side anticheat work against the real client. Run it with Docker: see the [README](https://github.com/pepisuge/wr-server#quick-start).
 
 > Not affiliated with, endorsed by or connected to the owners of WarRock or its publishers. No game client, assets or game data are distributed here.
 
@@ -12,7 +13,8 @@ Login, lobby, rooms, full matches (FFA, TDM, Explosive) with real per-weapon dam
 
 - [Protocol reference](protocol/): how the client and server talk, packet by packet.
 - [Contributing](https://github.com/pepisuge/wr-server/blob/main/CONTRIBUTING.md) and the [guide for AI agents](https://github.com/pepisuge/wr-server/blob/main/AGENTS.md).
-- [Issue tracker](https://github.com/pepisuge/wr-server/issues): bugs, ideas, roadmap.
+- [Issue tracker](https://github.com/pepisuge/wr-server/issues): bugs, ideas, roadmap. Questions: [Discussions](https://github.com/pepisuge/wr-server/discussions).
+- [Releases and changelog](https://github.com/pepisuge/wr-server/releases).
 
 ## Supporting the project
 
