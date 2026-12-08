@@ -73,6 +73,7 @@ services:
       GAME_SERVER_KEY: ${GAME_SERVER_KEY:?set GAME_SERVER_KEY in docker/.env}
       # IP the server list hands to clients: 127.0.0.1 = same machine only.
       GAME_SERVER_IP: ${SERVER_IP:-127.0.0.1}
+      WR_SERVER_NAME: ${WR_SERVER_NAME:-My Server}
     ports:
       - "5340:5340"
       - "8080:8080"
