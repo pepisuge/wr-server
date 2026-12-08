@@ -157,8 +157,9 @@ const { users } = require('../game/state');
     const u = { remoteAddress: '5.5.5.7', localAddress: '127.0.0.1', end() {}, sendPacket(id, f) { this.reply = f[0]; } };
     await createLoginHandlers({ query: async (sql, args) => (q2.push([sql, args]), [[mid]]) })[0x1100](u, { blocks: ['0', '0', 'user', 'goodpw'] });
     assert.strictEqual(u.reply, 1, 'old scrypt scheme accepted');
-    await new Promise((r) => setTimeout(r, 300));
-    assert.ok(q2.some(([sql, args]) => sql.startsWith('UPDATE users SET password') && args[1].startsWith('$s1$')), 'old scrypt scheme rehashed');
+    const rehashed = () => q2.some(([sql, args]) => sql.startsWith('UPDATE users SET password') && args[1].startsWith('$s1$'));
+    for (let i = 0; i < 100 && !rehashed(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(rehashed(), 'old scrypt scheme rehashed');
   }
 
   // No account probing: an unknown username gets the wrong-password answer (72020), not "no such user" (72010)
