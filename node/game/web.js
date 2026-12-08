@@ -3,7 +3,7 @@
 // its in-memory state with the in-game clan packets. Put it behind an HTTPS reverse proxy when it faces the internet.
 const http = require('http');
 const crypto = require('crypto');
-const { hashPassword, newScryptSalt, sameHash, isBanned } = require('../auth/handlers');
+const { hashPassword, newScryptSalt, sameHash, isBanned, hashForUnknownUser, rehashIfOld } = require('../auth/handlers');
 const clan = require('./clan');
 const { loadUserDetails, levelForXp } = require('./progression');
 const { webTokenUser } = require('./internal-client');
@@ -20,18 +20,22 @@ const EMBLEM_CHANGED = 'Emblem changed. In game it shows in a few seconds (with 
 const RANK_NAME = { 0: 'Member', 1: 'Officer', 2: 'Master', 9: 'Applicant' };
 
 const sessions = new Map(); // token -> { userId, username, displayname, csrf, expires }
-const attempts = new Map(); // `${kind}:${ip}` -> timestamps, for the login and registration limits
+const attempts = new Map(); // `${kind}:${key}` -> timestamps, for the login (per IP and per account) and registration limits
 
 function tooMany(kind, ip, max, windowMs) {
   const key = `${kind}:${ip}`;
   const now = Date.now();
   const list = (attempts.get(key) || []).filter((t) => now - t < windowMs);
-  attempts.set(key, list);
+  if (list.length) attempts.set(key, list);
+  else attempts.delete(key); // keys come from client input (IPs, typed usernames): keep only live ones
   return list.length >= max;
 }
 
 function note(kind, ip) {
-  attempts.get(`${kind}:${ip}`).push(Date.now());
+  const key = `${kind}:${ip}`;
+  const now = Date.now();
+  if (attempts.size > 10000) for (const [k, l] of attempts) if (now - l.at(-1) > 60 * 60 * 1000) attempts.delete(k);
+  attempts.set(key, [...(attempts.get(key) || []), now]);
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -123,7 +127,7 @@ async function register(req, res, db, authDb, ip) {
   if (!USERNAME_RE.test(username)) return registerPage(res, 'Invalid username.');
   if (!validNickname(nickname)) return registerPage(res, 'Invalid nickname (3-16 letters or digits, not a staff/system name).');
   // 16: what the client's login field takes; a longer password could never be typed in game.
-  if (password.length < 6 || password.length > 16) return registerPage(res, 'The password must be 6-16 characters.');
+  if (password.length < 8 || password.length > 16) return registerPage(res, 'The password must be 8-16 characters.');
   if (password !== b.get('password2')) return registerPage(res, 'The passwords do not match.');
   if (tooMany('register', ip, 3, 60 * 60 * 1000)) return registerPage(res, 'Too many accounts from this address, try later.');
 
@@ -162,13 +166,21 @@ function loginPage(res, error) {
 
 async function login(req, res, authDb, ip) {
   const b = await readBody(req);
-  if (tooMany('login', ip, 5, 5 * 60 * 1000)) return loginPage(res, 'Too many attempts, wait a few minutes.');
-  const [rows] = await authDb.query('SELECT id, status, displayname, password, passwordsalt, ban_until FROM users WHERE username = ?', [b.get('username') || '']);
+  const username = (b.get('username') || '').toLowerCase();
+  const password = b.get('password') || '';
+  // Per IP, and per account from any IP (same limits as the game login, see auth/handlers.js)
+  if (tooMany('login', ip, 5, 5 * 60 * 1000) || tooMany('account', username, 20, 5 * 60 * 1000)) {
+    return loginPage(res, 'Too many attempts, wait a few minutes.');
+  }
+  const [rows] = await authDb.query('SELECT id, status, displayname, password, passwordsalt, ban_until FROM users WHERE username = ?', [username]);
   const user = rows[0];
-  if (!user || !sameHash(await hashPassword(b.get('password') || '', user.passwordsalt), user.password)) {
+  const ok = user ? sameHash(await hashPassword(password, user.passwordsalt), user.password) : (await hashForUnknownUser(password), false);
+  if (!ok) {
     note('login', ip);
+    note('account', username);
     return loginPage(res, 'Wrong username or password.');
   }
+  rehashIfOld(authDb, user, password).catch((err) => console.error('web login: password rehash failed:', err.message));
   // A banned player still signs in, but only ever sees the banned page (route).
   signIn(req, res, Number(user.id), b.get('username'), user.displayname);
 }

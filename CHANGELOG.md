@@ -5,6 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- Passwords: new `sql/21-password-salt.sql` first (registration and the rehash fail without it). Hashes use scrypt at OWASP's minimum cost with a 128-bit salt; older hashes keep working and are rehashed at the next login, game or website. A wrong username gets the same answer and the same delay as a wrong password. Besides 5 failures per IP, 20 failures on one account from any IP lock that account for 5 minutes. New website passwords need 8-16 characters.
 - The upstream submodule is gone: run `node node/tools/fetch-upstream-db.js` once (it downloads the two DB dumps, pinned and SHA-256 checked, into `sql/upstream/`) instead of `git submodule update --init`. Docker mounts them from there.
 ## v0.2.0 (2026-12-08)
 

@@ -33,17 +33,31 @@ function sha256(str) {
   return crypto.createHash('sha256').update(str, 'ascii').digest('hex');
 }
 
-// Password storage, no schema change: users.password char(64) holds a 32-byte hash as hex, users.passwordsalt char(10)
-// the salt. A salt starting with '$' means scrypt (stdlib); otherwise the upstream SHA-256(password + salt), which is
-// upgraded to scrypt on the next successful login.
+// Password storage: users.password char(64) holds a 32-byte hash as hex; users.passwordsalt names the scheme:
+// - '$s1$' + 22 chars: scrypt N=2^14 r=8 p=5 (OWASP's minimum at 16 MB per hash), 128-bit salt. Current.
+// - '$' + 9 chars: scrypt with Node's defaults (p=1), 54-bit salt.
+// - anything else: the upstream SHA-256(password + salt).
+// The older two are rehashed to the current scheme at the next successful login (game or website).
 const scrypt = promisify(crypto.scrypt);
+const CURRENT = '$s1$';
 
 async function hashPassword(password, salt) {
+  if (salt.startsWith(CURRENT)) return (await scrypt(password, salt, 32, { N: 16384, r: 8, p: 5 })).toString('hex');
   return salt.startsWith('$') ? (await scrypt(password, salt, 32)).toString('hex') : sha256(password + salt);
 }
 
 function newScryptSalt() {
-  return '$' + crypto.randomBytes(7).toString('base64url').slice(0, 9); // 54 random bits, fits char(10)
+  return CURRENT + crypto.randomBytes(16).toString('base64url'); // 26 chars (sql/21 widened the column)
+}
+
+// An unknown username still costs one hash, so the reply time does not tell which accounts exist.
+const DUMMY_SALT = newScryptSalt();
+const hashForUnknownUser = (password) => hashPassword(password, DUMMY_SALT);
+
+async function rehashIfOld(db, user, password) {
+  if (user.passwordsalt.startsWith(CURRENT)) return;
+  const salt = newScryptSalt();
+  await db.query('UPDATE users SET password = ?, passwordsalt = ? WHERE id = ?', [await hashPassword(password, salt), salt, user.id]);
 }
 
 function sameHash(a, b) {
@@ -59,11 +73,6 @@ async function isBanned(db, user) {
   if (!(Number(user.ban_until) > 0 && Date.now() / 1000 >= Number(user.ban_until))) return true;
   await db.query('UPDATE users SET status = 1, ban_until = 0 WHERE id = ?', [user.id]);
   return false;
-}
-
-async function upgradeToScrypt(db, userId, password) {
-  const salt = newScryptSalt();
-  await db.query('UPDATE users SET password = ?, passwordsalt = ? WHERE id = ?', [await hashPassword(password, salt), salt, userId]);
 }
 
 // Same order as the client's version.cfg: Format, Launcher, Updater, Client, Sub, Option.
@@ -103,23 +112,31 @@ function allocSessionId() {
   return id;
 }
 
-// Failed-login throttle per IP: MAX_FAILS wrong user/password within FAIL_WINDOW_MS lock that IP out until the window
-// ends. Per IP, not per account, so nobody can lock a victim out of their own account.
+// Failed-login throttle: within FAIL_WINDOW_MS, MAX_FAILS wrong user/password from one IP lock that IP out, and
+// ACCOUNT_MAX_FAILS on one username (from any IP) lock that account out, which slows a guess spread over many IPs.
+// The account limit is high on purpose: a victim is locked out of their own account only by a sustained attack.
 const MAX_FAILS = 5;
+const ACCOUNT_MAX_FAILS = 20;
 const FAIL_WINDOW_MS = 5 * 60 * 1000;
-const fails = new Map(); // ip -> { n, since }
+const fails = new Map(); // 'ip:<ip>' | 'u:<username>' -> { n, since }
 
-function isLockedOut(ip, now = Date.now()) {
-  const f = fails.get(ip);
-  if (f && now - f.since > FAIL_WINDOW_MS) fails.delete(ip);
-  return (fails.get(ip)?.n ?? 0) >= MAX_FAILS;
+function over(key, max, now) {
+  const f = fails.get(key);
+  if (f && now - f.since > FAIL_WINDOW_MS) fails.delete(key);
+  return (fails.get(key)?.n ?? 0) >= max;
 }
 
-function noteFailedLogin(ip, now = Date.now()) {
+function isLockedOut(ip, username, now = Date.now()) {
+  return over(`ip:${ip}`, MAX_FAILS, now) || over(`u:${username.toLowerCase()}`, ACCOUNT_MAX_FAILS, now);
+}
+
+function noteFailedLogin(ip, username, now = Date.now()) {
   if (fails.size > 10000) for (const [k, f] of fails) if (now - f.since > FAIL_WINDOW_MS) fails.delete(k);
-  const f = fails.get(ip) ?? { n: 0, since: now };
-  f.n++;
-  fails.set(ip, f);
+  for (const key of [`ip:${ip}`, `u:${username.toLowerCase()}`]) {
+    const f = fails.get(key) ?? { n: 0, since: now };
+    f.n++;
+    fails.set(key, f);
+  }
 }
 
 function createHandlers(db) {
@@ -135,26 +152,25 @@ function createHandlers(db) {
     if (password.length < 3) return sendLoginError(socket, ERROR_CODES.enterPasswordError);
 
     const ip = socket.remoteAddress;
-    if (isLockedOut(ip)) return sendLoginError(socket, ERROR_CODES.wrongPassword); // same answer as a wrong password
+    if (isLockedOut(ip, username)) return sendLoginError(socket, ERROR_CODES.wrongPassword); // same answer as a wrong password
 
     const [rows] = await db.query(
       'SELECT id, status, displayname, password, passwordsalt, ban_until FROM users WHERE username = ?',
       [username]
     );
     if (rows.length === 0) {
-      noteFailedLogin(ip);
-      return sendLoginError(socket, ERROR_CODES.wrongUser);
+      await hashForUnknownUser(password);
+      noteFailedLogin(ip, username);
+      return sendLoginError(socket, ERROR_CODES.wrongPassword); // same answer: no probing which accounts exist
     }
 
     const user = rows[0];
     if (!sameHash(await hashPassword(password, user.passwordsalt), user.password)) {
-      noteFailedLogin(ip);
+      noteFailedLogin(ip, username);
       return sendLoginError(socket, ERROR_CODES.wrongPassword);
     }
-    fails.delete(ip);
-    if (!user.passwordsalt.startsWith('$')) {
-      upgradeToScrypt(db, user.id, password).catch((err) => console.error('login: password hash upgrade failed:', err.message));
-    }
+    fails.delete(`ip:${ip}`);
+    rehashIfOld(db, user, password).catch((err) => console.error('login: password rehash failed:', err.message));
     if (await isBanned(db, user)) return sendLoginError(socket, ERROR_CODES.banned);
     // referral.js: no reward between accounts that share an IP
     db.query('UPDATE users SET last_login_ip = ? WHERE id = ?', [ip, user.id]).catch((err) => console.error('login: last_login_ip:', err.message));
@@ -181,4 +197,4 @@ function createHandlers(db) {
   return { [LAUNCHER]: handleLauncher, [SERVER_LIST]: handlePlayerLogin };
 }
 
-module.exports = { createHandlers, hashPassword, newScryptSalt, sameHash, isBanned };
+module.exports = { createHandlers, hashPassword, newScryptSalt, sameHash, isBanned, hashForUnknownUser, rehashIfOld };
