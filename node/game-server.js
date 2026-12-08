@@ -48,7 +48,8 @@ async function main() {
   // above (which only ever points at the game DB, wres2). clan.js reuses the
   // same pool to resolve displaynames for member/pending/search lists, and
   // shop.js to rename one (CB01, login-DB-only data in both cases).
-  const authDb = createPool(config.auth.db);
+  // Same login DB as Auth, but with the game server's own account (it also inserts users at registration).
+  const authDb = createPool({ ...config.auth.db, user: config.game.db.user, password: config.game.db.password });
   await authDb.query('SELECT 1');
   setAuthDb(authDb);
   setClanAuthDb(authDb);
