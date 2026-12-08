@@ -77,7 +77,7 @@ if (PATCH_VERSIONS.length !== 6 || !PATCH_VERSIONS.every((v) => Number.isInteger
 
 function handleLauncher(socket) {
   // Patch base URL: the address this client used to reach us (works from a VM / LAN, same trick as the game server IP)
-  // serving tools/patch-server on port 80; WR_PATCH_URL overrides it.
+  // on port 80, where the operator serves the patch files (any static HTTP server); WR_PATCH_URL overrides it.
   socket.sendPacket(LAUNCHER, [...PATCH_VERSIONS, process.env.WR_PATCH_URL || `http://${localIp(socket)}/wr/`]);
   socket.end();
 }
