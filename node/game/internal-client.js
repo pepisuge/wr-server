@@ -17,6 +17,10 @@ const pendingSessions = new Map();
 const WEB_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const webTokens = new Map();
 
+// Whether Auth currently accepts this server (shown by the website's /status).
+let authLinked = false;
+const isAuthLinked = () => authLinked;
+
 function webTokenUser(token) {
   const t = webTokens.get(token);
   return t && Date.now() - t.at < WEB_TOKEN_TTL_MS ? t : null;
@@ -63,6 +67,7 @@ function connectToAuthServer(config) {
     } else if (pkt.id === AUTHORIZATION) {
       const [errorCode, serverId] = pkt.blocks;
       if (Number(errorCode) === 1) {
+        authLinked = true;
         console.log(`Internal: authorized as server #${serverId}`);
       } else {
         console.log(`Internal: authorization failed, error code ${errorCode}`);
@@ -72,6 +77,7 @@ function connectToAuthServer(config) {
 
   socket.on('error', (err) => console.log(`Internal: socket error: ${err.message}`));
   socket.on('close', () => {
+    authLinked = false;
     console.log('Internal: disconnected from Auth server, retrying in 3s');
     setTimeout(() => connectToAuthServer(config), 3000); // auth restarts must not need a game restart
   });
@@ -79,4 +85,4 @@ function connectToAuthServer(config) {
   return socket;
 }
 
-module.exports = { connectToAuthServer, takeSession, pendingSessions, webTokenUser, addWebToken, forgetUser };
+module.exports = { connectToAuthServer, isAuthLinked, takeSession, pendingSessions, webTokenUser, addWebToken, forgetUser };

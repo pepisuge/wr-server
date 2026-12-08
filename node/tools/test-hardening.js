@@ -632,6 +632,19 @@ const { users } = require('../game/state');
     assert.ok(sent < 2000, `server kept reading a ${sent * 64} KB body`);
   }
 
+  // Website /status: public JSON for a static site (CORS), offline until Auth accepts this server
+  {
+    const { startWeb } = require('../game/web');
+    const web = startWeb(null, null, 0);
+    await new Promise((r) => web.once('listening', r));
+    const r = await fetch(`http://127.0.0.1:${web.address().port}/status`);
+    web.close();
+    assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
+    const st = await r.json();
+    assert.strictEqual(st.online, false);
+    assert.strictEqual(typeof st.players, 'number');
+  }
+
   // Bans: the banned account's unused game session and website token stop working
   {
     const { addWebToken, webTokenUser, forgetUser } = require('../game/internal-client');
