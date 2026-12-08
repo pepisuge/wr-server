@@ -5,6 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- Security: Auth's internal channel (5012) listens on 127.0.0.1 unless `WR_INTERNAL_HOST` is set, and refuses any other address with the default `GAME_SERVER_KEY`. **Docker: add `GAME_SERVER_KEY` to `docker/.env`** (see `.env.example`). The website stops reading a request body over its limit (an endless body used to fill the game server's memory) and, with `WR_TRUST_PROXY=1` behind a reverse proxy, takes the client IP from `X-Forwarded-For` and sets a `Secure` cookie on HTTPS.
 - Referral: "Invited by" at registration; every level the invited player gains gives both 3 days of Bronze premium (max 3 rewarded invites per inviter, none for accounts sharing an IP). New `sql/17-referral.sql` first.
 - Vehicles and artillery (Urban Ops / Battle Group): enter, change seat, leave, repair, damage to and from vehicles, destruction kills the crew, respawn after the vehicle's interval (#5). Vehicles also take environment damage (crashes, by vehicle in water: ships unharmed, every land and air vehicle destroyed at once, the crew dies with it. Run over by a vehicle: the kill goes to the driver (found from the UDP vehicle frames), no friendly fire. A client that loads the map late is sent the Spawn of the players already in (their class), which it had dropped). Drowning: 25% of the health per second with an empty breath bar (the client sends a Heal tick, no damage of its own). Data from the existing `vehicletypes`, `vehicleseats`, `vehicleweapons`, `map_vehicles` tables.
 

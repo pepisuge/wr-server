@@ -40,6 +40,9 @@ services:
       DB_HOST: db
       DB_USER: root
       DB_PASSWORD: ${DB_PASSWORD}
+      # The internal channel (5012) is reachable only on the compose network: it is never published below.
+      WR_INTERNAL_HOST: 0.0.0.0
+      GAME_SERVER_KEY: ${GAME_SERVER_KEY:?set GAME_SERVER_KEY in docker/.env}
     ports:
       - "5330:5330"
     depends_on:
@@ -62,6 +65,7 @@ services:
       DB_USER: root
       DB_PASSWORD: ${DB_PASSWORD}
       GAME_AUTH_HOST: auth
+      GAME_SERVER_KEY: ${GAME_SERVER_KEY:?set GAME_SERVER_KEY in docker/.env}
       # IP the server list hands to clients: 127.0.0.1 = same machine only.
       GAME_SERVER_IP: ${SERVER_IP:-127.0.0.1}
     ports:

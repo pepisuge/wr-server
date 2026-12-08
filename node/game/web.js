@@ -77,7 +77,11 @@ function readBody(req) {
     let data = '';
     req.on('data', (chunk) => {
       data += chunk;
-      if (data.length > MAX_BODY) reject(new Error('body too large'));
+      // Stop reading: a rejected promise alone left the listener appending an unbounded body to memory.
+      if (data.length > MAX_BODY) {
+        reject(new Error('body too large'));
+        req.destroy();
+      }
     });
     req.on('end', () => resolve(new URLSearchParams(data)));
     req.on('error', reject);
@@ -163,13 +167,22 @@ async function login(req, res, authDb, ip) {
     return loginPage(res, 'Wrong username or password.');
   }
   if (await isBanned(authDb, user)) return loginPage(res, 'This account is banned.');
-  signIn(res, Number(user.id), b.get('username'), user.displayname);
+  signIn(req, res, Number(user.id), b.get('username'), user.displayname);
 }
 
-function signIn(res, userId, username, displayname) {
+// Behind a reverse proxy (WR_TRUST_PROXY=1, e.g. Caddy) every request comes from the proxy: the rate limits and the
+// referral same-network check need the client address it appends last to X-Forwarded-For.
+const TRUST_PROXY = process.env.WR_TRUST_PROXY === '1';
+function clientIp(req) {
+  const fwd = TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+  return fwd || req.socket.remoteAddress;
+}
+
+function signIn(req, res, userId, username, displayname) {
   const token = crypto.randomBytes(32).toString('hex');
   sessions.set(token, { userId, username, displayname, csrf: crypto.randomBytes(16).toString('hex'), expires: Date.now() + SESSION_TTL_MS });
-  redirect(res, '/clan', { 'Set-Cookie': `wr_s=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}` });
+  const secure = TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https' ? ' Secure;' : '';
+  redirect(res, '/clan', { 'Set-Cookie': `wr_s=${token}; HttpOnly;${secure} SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}` });
 }
 
 // Same order and points as the in-game clan ranking (clanExp: win 1000, draw 500, loss 250).
@@ -307,7 +320,10 @@ function readRaw(req, max) {
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > max) return reject(new Error('body too large'));
+      if (size > max) {
+        reject(new Error('body too large'));
+        return req.destroy();
+      }
       chunks.push(chunk);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
@@ -348,7 +364,7 @@ async function uploadEmblem(req, res, db, s) {
 }
 
 async function route(req, res, db, authDb) {
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req);
   const path = req.url.split('?')[0];
   const post = req.method === 'POST';
   const s = session(req);
@@ -370,7 +386,7 @@ async function route(req, res, db, authDb) {
     const t = !post && new URLSearchParams(req.url.split('?')[1] || '').get('t');
     if (t) {
       const user = webTokenUser(t);
-      return user ? signIn(res, user.userId, user.username, user.displayname) : redirect(res, '/login');
+      return user ? signIn(req, res, user.userId, user.username, user.displayname) : redirect(res, '/login');
     }
     if (!s) return redirect(res, '/login');
     return post ? clanAction(req, res, db, s) : clanPage(res, db, s);
