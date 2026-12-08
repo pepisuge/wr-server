@@ -7,7 +7,7 @@ Private WarRock server in plain Node.js (CommonJS). Entry points: `node/auth-ser
 ## Layout
 - `node/lib/`: packet framing/XOR, DB pool, constants. `node/auth/`: login handlers.
 - `node/game/`: one module per area (`rooms`, `chat`, `clan`, `shop`, `inventory`, `items`, `progression`, `gm`, `coupon`, `gamesubs`, `udp-handlers`...).
-- `sql/`: DB patches applied on top of the upstream schema. `WarRock-Chapter-1-Server/`: upstream C# reference (submodule, read-only).
+- `sql/`: DB patches applied on top of the upstream schema. The upstream schema comes from `node/tools/fetch-upstream-db.js` (into git-ignored `sql/upstream/`); the upstream C# code is a reference on GitHub, not in this repo.
 - `docs/protocol/`: protocol reference (GitHub Pages site). Update the matching page with every protocol-level change.
 
 ## Rules

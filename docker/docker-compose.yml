@@ -1,5 +1,5 @@
 # Run from the repo root:  docker compose -f docker/docker-compose.yml up -d --build
-# Needs docker/.env (copy docker/.env.example) and `git submodule update --init`.
+# Needs docker/.env (copy docker/.env.example) and the upstream dumps: `node node/tools/fetch-upstream-db.js`.
 services:
   db:
     image: mariadb:10.11
@@ -11,8 +11,8 @@ services:
       MARIADB_DATABASE: wres2
     volumes:
       - db_data:/var/lib/mysql
-      - ../WarRock-Chapter-1-Server/Databases/LoginServer.SQL:/docker-entrypoint-initdb.d/01-login.sql:ro
-      - ../WarRock-Chapter-1-Server/Databases/GameServer.SQL:/docker-entrypoint-initdb.d/02-game.sql:ro
+      - ../sql/upstream/LoginServer.SQL:/docker-entrypoint-initdb.d/01-login.sql:ro
+      - ../sql/upstream/GameServer.SQL:/docker-entrypoint-initdb.d/02-game.sql:ro
       - ../sql/03-activate-item-shop.sql:/docker-entrypoint-initdb.d/03-activate-item-shop.sql:ro
       - ../sql/04-nickchange.sql:/docker-entrypoint-initdb.d/04-nickchange.sql:ro
       - ../sql/05-boosters.sql:/docker-entrypoint-initdb.d/05-boosters.sql:ro

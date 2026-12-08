@@ -5,6 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- The upstream submodule is gone: run `node node/tools/fetch-upstream-db.js` once (it downloads the two DB dumps, pinned and SHA-256 checked, into `sql/upstream/`) instead of `git submodule update --init`. Docker mounts them from there.
 ## v0.2.0 (2026-12-08)
 
 The engine now targets an **unmodified client 22**: client mods are no longer part of this repository.
