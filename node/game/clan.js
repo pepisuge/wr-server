@@ -227,7 +227,21 @@ function handleNickChange(socket, db, payload) {
 // (disbanded=1 rows are never deleted) and silently lost a clan to a
 // duplicate-key error on every restart after the first disband.
 // Clan actions shared by the game packets and the website: each returns an error message, or nothing on success.
+// userIds with a clan INSERT in flight: two creates at once (game + website, or two website tabs, each with its own
+// copy of an offline player) both passed the checks and made two clans for one charge.
+const creating = new Set();
+
 async function createClan(db, u, name) {
+  if (creating.has(u.id)) return 'Your clan is still being created.';
+  creating.add(u.id);
+  try {
+    return await insertClan(db, u, name);
+  } finally {
+    creating.delete(u.id);
+  }
+}
+
+async function insertClan(db, u, name) {
   if (!CLAN_NAME_RE.test(name)) return 'Clan names: 5-20 letters, digits, _ or -.';
   if (u.clanId > 0) return 'Cannot create the clan because you are in a clan!';
   if ([...clans.values()].some((c) => c.name.toLowerCase() === name.toLowerCase())) {

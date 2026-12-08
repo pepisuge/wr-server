@@ -175,6 +175,18 @@ const { users } = require('../game/state');
     assert.ok(flood.destroyed, 'packet flood disconnected');
     assert.strictEqual(handled, MAX_PACKETS_PER_SEC);
 
+    // oversized fields never reach a handler (they would be relayed to other players' clients)
+    for (const line of [`1 2 ${'x'.repeat(257)} 
+`, `1 2 ${'1 '.repeat(129)}
+`]) {
+      const big = Object.assign(new EventEmitter(), { destroyed: false, write() {}, destroy() { this.destroyed = true; } });
+      let got = 0;
+      wrapSocket(big, { send: 0, receive: 0 }, () => got++, MAX_PACKETS_PER_SEC);
+      big.emit('data', Buffer.from(`1 2 ${'x'.repeat(256)} 
+` + line));
+      assert.ok(big.destroyed && got === 1, 'oversized packet disconnected, normal one handled');
+    }
+
     const conn = () => Object.assign(new EventEmitter(), { remoteAddress: '7.7.7.7', destroyed: false, destroy() { this.destroyed = true; } });
     const open = Array.from({ length: 10 }, conn);
     assert.ok(open.every((c) => admitConnection(c)), '10 connections from one IP allowed');
@@ -280,6 +292,15 @@ const { users } = require('../game/state');
     const master = { id: 501, displayname: 'Boss', clanId: 77, clanRank: clan.RANK.MASTER };
     assert.strictEqual(await clan.rankAction(db, master, 1, 505), undefined, 'master demotes an officer');
     clan.clans.delete(77);
+
+    // two creates at once for one player (game + website): one clan, one charge
+    const inserts = [];
+    const slowDb = { query: (sql) => (sql.startsWith('INSERT') && inserts.push(sql), new Promise((r) => setTimeout(() => r([{ insertId: 90 + inserts.length }]), 20))) };
+    const buyer = { id: 600, displayname: 'Rich', money: 1e9, clanId: 0, clanRank: 0 };
+    const results = await Promise.all([clan.createClan(slowDb, buyer, 'Twins1'), clan.createClan(slowDb, buyer, 'Twins2')]);
+    assert.strictEqual(inserts.length, 1, 'second create refused while the first is stored');
+    assert.ok(results[1], 'with a message');
+    for (const id of [91, 92]) clan.clans.delete(id);
 
     // clan war result: only with both clans present at the start; tickets decide TDM, equal = draw
     const { settleWar } = require('../game/roundtimer');
