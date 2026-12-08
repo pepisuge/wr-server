@@ -5,6 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- Maps: new `sql/20-maps-client22.sql` first. Map ids 37-39 are now the ones client 22 has (BlocHalloween, X-Velruf, Grendel) and the dump's rows 40-43, maps the client lacks, are gone. The client mod installer enables the three maps in `MapList.xml` (#61).
 - Weapons: new `sql/19-unlock-weapons.sql` first. MAC10 (DF09) buyable in the shop; Javelin, the medic kits and Flash Bang 2 active (handed out with `/giveitem` or the website: the client marks them not for sale). `/giveitem` and `/giveroom` show the item at once, without a reconnect. Needs the client mod's items.bin (#60).
 - Bans: new `sql/18-ban-reason.sql` first. `/ban` and `/tempban` store the reason; a banned player can still sign in on the website but only sees an "account banned" page (until when, reason, level, clan), and a ban drops the account's unused game session and website token at once. Only the clan master can rename the clan (CB02). 5 wrong coupon codes in 10 minutes, or 5 wrong room passwords in a minute, refuse every code/password until the window ends.
 - Security: uploaded clan emblems are fully decoded (PNG, uncompressed BMP; JPEG no longer accepted) and rebuilt as a 32x32 BMP, so only pixels reach the game clients; emblems uploaded earlier are rebuilt at startup (or fall back to the gallery). Uploads may now be up to 1024 px per side.
