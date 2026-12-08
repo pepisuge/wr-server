@@ -203,9 +203,9 @@ function handleCheckName(socket, payload) {
 // no-op as the reference, not "fixed" here.
 function handleNickChange(socket, db, payload) {
   const u = socket.user;
-  if (!(u.clanId > 0)) return;
   const clan = clans.get(u.clanId);
   if (!clan) return;
+  if (u.clanRank !== RANK.MASTER) return chat().sendSystemWhisper(socket, 'Only the clan master can rename the clan.');
 
   const newName = (payload[0] || '').replace(/ /g, '');
   if (!CLAN_NAME_RE.test(newName)) return chat().sendSystemWhisper(socket, 'Clan names: 5-20 letters, digits, _ or -.');
