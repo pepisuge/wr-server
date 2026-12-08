@@ -5,6 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- Website: white-label. Page titles, logo and home page show the server name (`WR_SERVER_NAME`) instead of "WarRock".
 - Maps: new `sql/20-maps-client22.sql` first. Map ids 37-39 are now the ones client 22 has (BlocHalloween, X-Velruf, Grendel) and the dump's rows 40-43, maps the client lacks, are gone.
 - The engine now targets an unmodified client 22: the client mod (`tools/client22-mod`) left this repository, and so did `sql/19` (weapons that need a modded items.bin; 15, 16 and 19 stay unused). The server name comes from `WR_SERVER_NAME` (default `My Server`, was `Spain`). `/giveitem` and `/giveroom` show the item at once, without a reconnect.
 - Bans: new `sql/18-ban-reason.sql` first. `/ban` and `/tempban` store the reason; a banned player can still sign in on the website but only sees an "account banned" page (until when, reason, level, clan), and a ban drops the account's unused game session and website token at once. Only the clan master can rename the clan (CB02). 5 wrong coupon codes in 10 minutes, or 5 wrong room passwords in a minute, refuse every code/password until the window ends.

@@ -14,6 +14,7 @@ const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_BODY = 4096;
 const USERNAME_RE = /^[A-Za-z0-9]{3,20}$/; // users.username varchar(20); the login accepts only alphanumerics
 const { validNickname } = require('./shop'); // same rule as the in-game rename
+const { serverName } = require('../lib/config').game;
 // In game the lobby user list is re-sent at once; players without the clan UI DLL see it after restarting the game.
 const EMBLEM_CHANGED = 'Emblem changed. In game it shows in a few seconds (with the clan UI mod; otherwise after restarting the game).';
 const RANK_NAME = { 0: 'Member', 1: 'Officer', 2: 'Master', 9: 'Applicant' };
@@ -34,14 +35,16 @@ function note(kind, ip) {
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// Logo: the server name with its last word highlighted ("MY SERVER" -> MY <b>SERVER</b>).
+const LOGO = ((w) => (w.length > 1 ? `${esc(w.slice(0, -1).join(' '))} <b>${esc(w.at(-1))}</b>` : esc(w[0])))(serverName.trim().split(/\s+/));
 
 function page(title, body, s) {
   const nav = s
     ? `<a href="/clan">Clan</a> <a href="/clans">Clans</a> <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="${s.csrf}"><button>Logout ${esc(s.displayname)}</button></form>`
     : '<a href="/clans">Clans</a> <a href="/register">Register</a> <a href="/login">Login</a>';
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="X-UA-Compatible" content="IE=edge">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} - WarRock</title><style>${CSS}</style></head>
-<body><div class="scan"></div><div class="wrap"><div class="top"><a href="/" class="logo">WAR<b>ROCK</b></a><span class="nav">${nav}</span></div>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)} - ${esc(serverName)}</title><style>${CSS}</style></head>
+<body><div class="scan"></div><div class="wrap"><div class="top"><a href="/" class="logo">${LOGO}</a><span class="nav">${nav}</span></div>
 <div class="ruler"></div><h1>${esc(title)}</h1>${body}</div></body></html>`;
 }
 
@@ -50,7 +53,7 @@ const CSS = `body{margin:0;background:#151617;color:#ECECEC;font:14px Tahoma,Ver
 .scan{position:fixed;left:0;top:0;right:0;bottom:0;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(255,255,255,.025) 0,rgba(255,255,255,.025) 1px,transparent 1px,transparent 4px);animation:down 8s linear infinite}
 .ruler{height:8px;margin:6px 0 4px;background:repeating-linear-gradient(to right,#55585A 0,#55585A 1px,transparent 1px,transparent 10px);animation:down 2s linear infinite}
 @keyframes down{from{background-position:0 0}to{background-position:0 40px}}
-.top{overflow:hidden;border-bottom:1px solid #55585A;padding-bottom:8px}.logo{float:left;font:bold 22px Arial,sans-serif;letter-spacing:2px;color:#E4E4E4;text-decoration:none}.logo b{color:#F2B01E}
+.top{overflow:hidden;border-bottom:1px solid #55585A;padding-bottom:8px}.logo{float:left;font:bold 22px Arial,sans-serif;letter-spacing:2px;text-transform:uppercase;color:#E4E4E4;text-decoration:none}.logo b{color:#F2B01E}
 .nav{float:right;line-height:28px}.nav a{margin-left:12px}
 a{color:#F2B01E}h1{font:bold 16px Arial,sans-serif;letter-spacing:1px;text-transform:uppercase;color:#C9CBCC}
 .box{background:#262728;border:1px solid #55585A;padding:12px;margin:0 0 12px}
@@ -386,7 +389,7 @@ async function route(req, res, db, authDb) {
   const s = session(req);
 
   if (path === '/' && !post) {
-    return send(res, 200, page('War Rock', `<div class="box"><p>Chapter 1 private server.</p><p>${s ? '<a href="/clan">Manage your clan</a>' : '<a href="/register">Create an account</a> &middot; <a href="/login">Login</a>'}</p></div>`, s));
+    return send(res, 200, page('Welcome', `<div class="box"><p>Account, clan and clan wars for the ${esc(serverName)} game server.</p><p>${s ? '<a href="/clan">Manage your clan</a>' : '<a href="/register">Create an account</a> &middot; <a href="/login">Login</a>'}</p></div>`, s));
   }
   if (path === '/register') return post ? register(req, res, db, authDb, ip) : registerPage(res);
   if (path === '/login') return post ? login(req, res, authDb, ip) : loginPage(res);
