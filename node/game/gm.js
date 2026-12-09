@@ -441,6 +441,28 @@ function cmdWarn(socket, db, args) {
 }
 
 // /gmhelp: the client keeps "/help" for itself. One entry per command so packItems never splits a usage line.
+// GM rights can be granted only by the owner accounts in WR_GM_OWNERS (comma-separated account ids): otherwise any GM
+// could promote friends. Unset = nobody, and is_gm stays a DB-only flag as before.
+const isOwner = (id) => String(process.env.WR_GM_OWNERS || '').split(',').map(Number).includes(id);
+
+async function cmdSetGm(socket, db, args) {
+  if (!isOwner(socket.user.id)) return reply(socket, 'Only the server owner (WR_GM_OWNERS) can use /setgm.');
+  const target = resolveTarget(args[0]);
+  const flag = args[1];
+  if (!target || (flag !== '0' && flag !== '1')) return reply(socket, 'Usage: /setgm <player|id> <0|1>');
+  if (flag === '0' && isOwner(target.id)) return reply(socket, 'An owner cannot be demoted: edit WR_GM_OWNERS.');
+
+  // user_details exists only after the account first entered the game server.
+  const [result] = await db.query('UPDATE user_details SET is_gm = ? WHERE id = ?', [Number(flag), target.id]);
+  if (result.affectedRows === 0) return reply(socket, `No game profile for id ${target.id} (must log in once first).`);
+  // isGm is read at login; updating the session too makes it take effect at once, both ways.
+  if (target.online) {
+    target.online.isGm = flag === '1';
+    reply(target.online.socket, flag === '1' ? 'You are now a GM. Type /gmhelp.' : 'Your GM rights were removed.');
+  }
+  reply(socket, `${target.online ? target.online.displayname : target.id}: GM ${flag === '1' ? 'granted' : 'removed'}.`);
+}
+
 const HELP_COMMANDS = [
   '/setlevel <player|id> <level 1-100>',
   '/addmoney <player|id> <amount>',
@@ -470,6 +492,7 @@ const HELP_COMMANDS = [
   '/warn <player> <msg>',
   '/strikes <player>',
   '/tempban <player> <hours> [reason]',
+  '/setgm <player|id> <0|1> (owner)',
   '/gmhelp',
 ];
 
@@ -559,6 +582,7 @@ const COMMANDS = {
   warn: cmdWarn,
   strikes: cmdStrikes,
   tempban: cmdTempBan,
+  setgm: cmdSetGm,
   gmhelp: cmdHelp,
 };
 

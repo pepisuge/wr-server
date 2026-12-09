@@ -614,6 +614,39 @@ const { users } = require('../game/state');
     users.delete(702);
   }
 
+  // /setgm: only WR_GM_OWNERS may grant GM, and the target's session changes at once
+  {
+    const { handleGmCommand } = require('../game/gm');
+    const said = [];
+    const mk = (id, name, isGm) => {
+      const u = { id, sessionId: id, displayname: name, isGm, socket: { sendPacket: (pid, f) => said.push([name, f.at(-1)]) } };
+      u.socket.user = u;
+      return u;
+    };
+    const owner = mk(801, 'Owner', true);
+    const gm = mk(802, 'Mod', true);
+    const pal = mk(803, 'Pal', false);
+    users.set(801, owner).set(802, gm).set(803, pal);
+    const queries = [];
+    const db = { query: async (sql, params) => (queries.push(params), [{ affectedRows: 1 }]) };
+    const run = async (who, text) => { handleGmCommand(who.socket, db, text); await new Promise((r) => setImmediate(r)); };
+    process.env.WR_GM_OWNERS = '801';
+    await run(gm, '/setgm Pal 1');
+    assert.strictEqual(pal.isGm, false, 'a plain GM cannot promote');
+    assert.strictEqual(queries.length, 0);
+    await run(owner, '/setgm Pal 1');
+    assert.strictEqual(pal.isGm, true, 'owner promotes');
+    assert.deepStrictEqual(queries.at(-1), [1, 803]);
+    await run(owner, '/setgm Owner 0');
+    assert.strictEqual(owner.isGm, true, 'owner cannot be demoted');
+    await run(owner, '/setgm Pal 0');
+    assert.strictEqual(pal.isGm, false, 'owner demotes');
+    delete process.env.WR_GM_OWNERS;
+    await run(owner, '/setgm Pal 1');
+    assert.strictEqual(pal.isGm, false, 'no owners configured = nobody');
+    [801, 802, 803].forEach((id) => users.delete(id));
+  }
+
   // Website: an oversized body is cut off (the connection closes) instead of being read into memory
   {
     const { startWeb } = require('../game/web');

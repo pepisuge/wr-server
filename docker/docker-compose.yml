@@ -75,6 +75,7 @@ services:
       # IP the server list hands to clients: 127.0.0.1 = same machine only.
       GAME_SERVER_IP: ${SERVER_IP:-127.0.0.1}
       WR_SERVER_NAME: ${WR_SERVER_NAME:-My Server}
+      WR_GM_OWNERS: ${WR_GM_OWNERS:-}
     ports:
       - "5340:5340"
       - "8080:8080"
