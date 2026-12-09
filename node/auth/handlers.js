@@ -186,8 +186,10 @@ function createHandlers(db) {
 
     // Client 22 expects the C# reference's "1.11025 // PF_20" version field here (client 17 didn't).
     const fields = [1, user.id, 0, username, webToken, user.displayname, sessionId, 1, 0, user.status, 1.11025, servers.length];
-    const gameIp = localIp(socket);
-    for (const s of servers) fields.push(s.id, s.name, gameIp, PORTS.game, s.playerCount, s.type);
+    // The game server's own GAME_SERVER_IP wins: in Docker the auth socket's local address is the container's
+    // (172.x), unreachable for players. Unset or loopback (local dev): the address this client connected to.
+    const gameIp = (s) => (s.ip && !/^(127\.|localhost$|0\.0\.0\.0$)/.test(s.ip) ? s.ip : localIp(socket));
+    for (const s of servers) fields.push(s.id, s.name, gameIp(s), PORTS.game, s.playerCount, s.type);
     fields.push(-1, -1, -1, -1, 0, 0);
 
     socket.sendPacket(SERVER_LIST, fields);
