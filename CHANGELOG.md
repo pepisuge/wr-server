@@ -6,6 +6,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 ## Unreleased
 
 - GM command `/setgm <player|id> <0|1>`: grants or removes GM at once. Only the account ids in the new `WR_GM_OWNERS` env var may use it (unset = nobody, as before).
+- Game log: every 30 s during a match, one `[net]` line per player: TCP ping (last and max), UDP frames relayed in/out per second, KB/s and dropped frames. Few or no relayed frames means the clients are talking peer-to-peer. The UDP relay no longer makes a syscall per frame outside debug, and decodes each frame once.
 - Passwords: new `sql/21-password-salt.sql` first (registration and the rehash fail without it). Hashes use scrypt at OWASP's minimum cost with a 128-bit salt; older hashes keep working and are rehashed at the next login, game or website. A wrong username gets the same answer and the same delay as a wrong password. Besides 5 failures per IP, 20 failures on one account from any IP lock that account for 5 minutes. New website passwords need 8-16 characters.
 - The upstream submodule is gone: run `node node/tools/fetch-upstream-db.js` once (it downloads the two DB dumps, pinned and SHA-256 checked, into `sql/upstream/`) instead of `git submodule update --init`. Docker mounts them from there.
 - Website: `GET /status` returns `{ name, online, players }` as JSON with CORS open, so a separate static site can show whether the server is up (online = Auth accepts it) and how many players are in game.
