@@ -10,7 +10,7 @@ const { PORTS, XOR } = require('./lib/constants');
 const { DEBUG } = require('./lib/log');
 const { connectToAuthServer } = require('./game/internal-client');
 const { createHandlers } = require('./game/handlers');
-const { handleUdpPacket, startUdpKeepalive } = require('./game/udp-handlers');
+const { handleUdpPacket, startUdpKeepalive, startNetReport } = require('./game/udp-handlers');
 const { loadGameConfig } = require('./game/progression');
 const { startPingLoop } = require('./game/ping');
 const { loadClans, setAuthDb: setClanAuthDb } = require('./game/clan');
@@ -136,6 +136,7 @@ async function main() {
   connectToAuthServer(config.game);
   startPingLoop(db);
   startUdpKeepalive();
+  startNetReport();
   // Website (registration, clan management); WR_WEB_PORT=0 turns it off.
   const webPort = Number(process.env.WR_WEB_PORT ?? 8080);
   const web = webPort ? startWeb(db, authDb, webPort) : null;

@@ -17,9 +17,9 @@ function frameStruct(msg) {
   return msg.length < 29 + 97 ? null : Buffer.from(msg.subarray(30, 29 + 97)).map((x) => x ^ 0xc3);
 }
 
-function recordFrame(msg) {
-  const s = FILE && frameStruct(msg);
-  if (!s) return;
+// Takes the already-decoded frame (frameStruct), so the relay decodes each frame once.
+function recordFrame(s) {
+  if (!FILE || !s) return;
   record({
     e: 'frame',
     slot: s.readUInt16LE(0),

@@ -23,7 +23,15 @@ function premiumTimeLeft(u) {
 // (seen in the logs as incoming `id=25600`), registered in handlers.js's dispatch map.
 function handlePingReply(socket, pkt) {
   if (!socket.user) return;
-  socket.user.lastPong = Date.now();
+  const u = socket.user;
+  u.lastPong = Date.now();
+  // TCP round trip of our Ping, for the [net] match lines in udp-handlers.js.
+  if (u.pingSentAt) {
+    const rtt = u.lastPong - u.pingSentAt;
+    u.pingSentAt = 0;
+    u.rttLast = rtt;
+    u.rttMax = Math.max(u.rttMax || 0, rtt);
+  }
   checkClock(socket.user, Number(pkt.tick));
 }
 
@@ -48,6 +56,7 @@ function startPingLoop(db) {
       if (checkPremiumExpiry(db, u)) {
         u.socket.sendPacket(CHAT, [1, 0, 'GM', NOTICE, 0, 'NULL', 'GM>> Your premium has expired.']);
       }
+      u.pingSentAt = now;
       u.socket.sendPacket(PING, [INTERVAL_MS, 0, 0, -1, 4, GameConfig.expRate, GameConfig.dinarRate, premiumTimeLeft(u)]);
     }
   }, INTERVAL_MS);

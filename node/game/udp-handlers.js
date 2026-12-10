@@ -138,7 +138,8 @@ function dumpPacket(msg) {
 function handleTunnel(socket, msg, rinfo) {
   dumpPacket(msg);
   logTunnelSample(msg);
-  const via = `${socket.address().port}<-${rinfo.address}:${rinfo.port}`; // local server port <- peer's source address (compare with its handshake endpoint)
+  // Debug only: socket.address() is a syscall, too dear for every frame.
+  const via = DEBUG ? `${socket.address().port}<-${rinfo.address}:${rinfo.port}` : '';
 
   const sessionId = msg.readUInt16BE(4);
   const roomId = msg.readUInt16BE(6);
@@ -146,6 +147,7 @@ function handleTunnel(socket, msg, rinfo) {
 
   const sender = users.get(sessionId);
   const target = users.get(targetId);
+  if (sender) netCount(sender, 'in', msg.length);
   if (!sender || !target || sender.roomId !== roomId || target.roomId !== roomId) return countRelay(sessionId, targetId, `drop:no-sender/target/room via ${via}`);
   // Only from the endpoint this session handshook from (real clients and the bot always do): stops frames injected as
   // another player, and keeps their recorded position honest.
@@ -158,8 +160,8 @@ function handleTunnel(socket, msg, rinfo) {
     sender.vframe = { x: f(15), z: f(23), t: Date.now() };
   }
   if (msg[14] === 0x31) {
-    recordFrame(msg);
     const s = frameStruct(msg); // last known position, for gamesubs.js's knife range check
+    recordFrame(s);
     if (s) {
       sender.pos = { x: s.readFloatLE(28), h: s.readFloatLE(32), z: s.readFloatLE(36), t: Date.now() };
       checkMovement(sender, sender.pos);
@@ -173,6 +175,7 @@ function handleTunnel(socket, msg, rinfo) {
   // Send from the server socket the TARGET handshook on (5350 for the real client): it only ever talked to that
   // address, and the packet is relayed from whichever port the *sender* used (5351 for the bot) otherwise.
   (target.udpKeepaliveSocket || socket).send(msg, target.udpEndpoint.port, target.udpEndpoint.address);
+  netCount(target, 'out', msg.length);
   countRelay(sessionId, targetId, `sent->${target.udpEndpoint.address}:${target.udpEndpoint.port} via ${via}`);
 }
 
@@ -181,6 +184,10 @@ function handleTunnel(socket, msg, rinfo) {
 const relayStats = new Map();
 let relayTimer = null;
 function countRelay(from, to, what) {
+  if (what.startsWith('drop:')) {
+    const u = users.get(from);
+    if (u) netCount(u, 'drop', 0);
+  }
   if (!DEBUG) return;
   const key = `${from}->${to} ${what}`;
   relayStats.set(key, (relayStats.get(key) || 0) + 1);
@@ -189,6 +196,33 @@ function countRelay(from, to, what) {
     if (relayStats.size) console.log(`[udp-relay/5s] ${[...relayStats].map(([k, n]) => `${k} x${n}`).join(' | ')}`);
     relayStats.clear();
   }, 5000).unref(); // logging only: must not keep a process (e.g. a test) alive
+}
+
+// Always-on network monitor: every 30 s, one [net] line per player in a match - TCP ping (last/max), UDP frames
+// relayed through us (in from them, out to them, per second), bytes/s and drops. Cheap counters, no per-packet log.
+// Few or zero relayed frames in a running match = the clients talk to each other directly (P2P), not via the server.
+const NET_MS = 30000;
+function netCount(u, kind, bytes) {
+  const n = u.net || (u.net = { in: 0, out: 0, drop: 0, inB: 0, outB: 0 });
+  n[kind]++;
+  if (kind === 'in') n.inB += bytes;
+  if (kind === 'out') n.outB += bytes;
+}
+function netReport() {
+  const s = NET_MS / 1000;
+  for (const u of users.values()) {
+    const n = u.net;
+    u.net = null;
+    const room = u.roomId != null && getChannel(u.channel).rooms.get(u.roomId);
+    if (!room || room.state !== 2) continue;
+    const r = (x) => (x / s).toFixed(1);
+    console.log(`[net] room ${u.roomId} ${u.displayname}: ping ${u.rttLast ?? '?'}ms (max ${u.rttMax ?? '?'}) udp in ${r(n?.in || 0)}/s out ${r(n?.out || 0)}/s ` +
+      `${r((n?.inB || 0) / 1024)}/${r((n?.outB || 0) / 1024)} KB/s drop ${n?.drop || 0}`);
+    u.rttMax = 0;
+  }
+}
+function startNetReport() {
+  return setInterval(netReport, NET_MS).unref();
 }
 
 // Never throws: a throw in a dgram listener is an uncaught exception, and one 1-byte datagram used to kill the server.
@@ -213,4 +247,4 @@ function dispatch(socket, msg, rinfo, port) {
   console.log(`UDP:${port} unhandled type=0x${type.toString(16)} from ${rinfo.address}:${rinfo.port}`);
 }
 
-module.exports = { handleUdpPacket, startUdpKeepalive };
+module.exports = { handleUdpPacket, startUdpKeepalive, startNetReport, netReport };
