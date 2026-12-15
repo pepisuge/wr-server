@@ -74,6 +74,21 @@ wrapSocket(sock, { send: 0, receive: 0 }, () => {});
 sock.emit('data', Buffer.alloc(65 * 1024, 0x41));
 assert.ok(sock.destroyed, 'oversized line must destroy the socket');
 
+// TCP: packets sent to one socket in the same tick leave in one flush (cork), the next tick starts a new one
+{
+  const { broadcastPacket } = require('../lib/xor-socket');
+  const flushes = [];
+  let pending = [];
+  const s = { writableCorked: 0, cork() { this.writableCorked++; }, uncork() { this.writableCorked--; flushes.push(pending.length); pending = []; }, write(b) { pending.push(b); } };
+  for (let i = 0; i < 3; i++) broadcastPacket([s], { send: 0 }, 0x7d00, [i]);
+  assert.deepStrictEqual([flushes, pending.length], [[], 3], 'held until the tick ends');
+  process.nextTick(() => {
+    assert.deepStrictEqual(flushes, [3], 'one flush for the 3 packets');
+    broadcastPacket([s], { send: 0 }, 0x7d00, [9]);
+    process.nextTick(() => assert.deepStrictEqual(flushes, [3, 1], 'next tick, new batch'));
+  });
+}
+
 // Game authorization: only a session Auth announced, for that user, once
 pendingSessions.set(7, { userId: 42, username: 'WRUser', displayname: 'WRUser', at: Date.now() });
 assert.strictEqual(takeSession(7, 43, 'wruser'), null, 'other userId');
