@@ -13,6 +13,18 @@ const MAX_CONN_PER_IP = Number(process.env.WR_MAX_CONN_PER_IP) || 10;
 
 const connections = new Map(); // remote IP -> open client connections
 
+// Packets written to one socket in the same tick (a kill: damage, death, scoreboard) leave in one write and one TCP
+// segment instead of one each: half the broadcast CPU in a 32-player bench. Flushed on the next tick, so no added delay
+// (Nagle stays off). Client 22 copes with several packets in one segment: until setNoDelay (Aug 2026) Nagle merged
+// consecutive sends all the time and it played fine, only later.
+function write(socket, buf) {
+  if (socket.writableCorked === 0) {
+    socket.cork();
+    process.nextTick(() => socket.uncork());
+  }
+  socket.write(buf);
+}
+
 // Call first thing on a new client connection: false (socket destroyed) when that IP already has too many open.
 function admitConnection(socket) {
   const ip = socket.remoteAddress;
@@ -72,7 +84,7 @@ function wrapSocket(socket, keys, onPacket, maxPacketsPerSec = Infinity) {
 
   socket.sendPacket = (id, fields) => {
     if (DEBUG) console.log(`OUT id=${id} fields=[${fields.join(', ')}]`);
-    socket.write(xorBuffer(buildPacket(id, fields), keys.send));
+    write(socket, xorBuffer(buildPacket(id, fields), keys.send));
   };
 }
 
@@ -90,7 +102,7 @@ function sendGreeting(socket) {
 function broadcastPacket(sockets, keys, id, fields) {
   if (DEBUG) console.log(`OUT(broadcast x${sockets.length}) id=${id} fields=[${fields.join(', ')}]`);
   const buf = xorBuffer(buildPacket(id, fields), keys.send);
-  for (const s of sockets) s.write(buf);
+  for (const s of sockets) write(s, buf);
 }
 
 module.exports = { wrapSocket, sendGreeting, broadcastPacket, admitConnection, MAX_PACKETS_PER_SEC };
