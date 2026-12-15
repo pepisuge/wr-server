@@ -16,6 +16,8 @@ All real-time traffic travels as `type=0x1010` with a subcommand byte at offset 
 
 Movement is **client-authoritative**. Relay is point-to-point: N players means N sends per tick.
 
+The client sends one datagram per opponent: the same frame, body byte for byte identical, back to back (only the header's `targetId` differs). On foot it sends a `0x31` frame about every 111 ms (~9/s), so one lost datagram is a hole of over 200 ms on the opponent's screen. A standing player repeats the same body too, ~111 ms apart: the server treats a same body within 30 ms as a copy. Any other sub-command is not relayed; the server logs the first one of each kind.
+
 ## Handshake: `Initial` (0x1001) -> `Ping` (0x1010)
 
 1. The client sends `Initial` to UDP 5350. The server answers with the same packet, bytes 4-5 rewritten to "port + 1" (5351).

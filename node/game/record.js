@@ -4,6 +4,7 @@
 //   {t, e:'spawn', slot}
 // Frame layout: docs/protocol/udp.md (decoded from real client traffic).
 const fs = require('fs');
+const { xorBuffer } = require('../lib/packet');
 
 const FILE = process.env.WR_RECORD;
 
@@ -14,7 +15,7 @@ function record(o) {
 // `msg` = a whole relayed tunnel datagram (29-byte header + body, XOR 0xc3 on the body); body[0] is the length's high byte.
 // Returns the decrypted 0x60-byte struct, or null when the datagram is too short.
 function frameStruct(msg) {
-  return msg.length < 29 + 97 ? null : Buffer.from(msg.subarray(30, 29 + 97)).map((x) => x ^ 0xc3);
+  return msg.length < 29 + 97 ? null : xorBuffer(msg.subarray(30, 29 + 97), 0xc3);
 }
 
 // Takes the already-decoded frame (frameStruct), so the relay decodes each frame once.

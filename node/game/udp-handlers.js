@@ -6,6 +6,7 @@ const { users, getChannel } = require('./state');
 const { recordFrame, frameStruct } = require('./record');
 const { checkMovement } = require('./anticheat');
 const { DEBUG } = require('../lib/log');
+const { xorBuffer } = require('../lib/packet');
 
 const INITIAL = 0x1001;
 const PING = 0x1010; // also the envelope for the "tunnel" (relay) sub-packets below
@@ -148,35 +149,72 @@ function handleTunnel(socket, msg, rinfo) {
   const sender = users.get(sessionId);
   const target = users.get(targetId);
   if (sender) netCount(sender, 'in', msg.length);
-  if (!sender || !target || sender.roomId !== roomId || target.roomId !== roomId) return countRelay(sessionId, targetId, `drop:no-sender/target/room via ${via}`);
+  if (!sender) return dropFrame(sender, sessionId, targetId, 'no-sender', via);
+  if (!target) return dropFrame(sender, sessionId, targetId, 'no-target', via);
+  if (sender.roomId !== roomId || target.roomId !== roomId) return dropFrame(sender, sessionId, targetId, 'room', via);
   // Only from the endpoint this session handshook from (real clients and the bot always do): stops frames injected as
   // another player, and keeps their recorded position honest.
   const from = sender.udpEndpoint;
-  if (!from || from.address !== rinfo.address || from.port !== rinfo.port) return countRelay(sessionId, targetId, `drop:wrong-source via ${via}`);
+  if (!from || from.address !== rinfo.address || from.port !== rinfo.port) return dropFrame(sender, sessionId, targetId, 'wrong-source', via);
 
-  if (msg[14] === 0x32 && msg.length >= 29 + 27) {
-    // vehicle frame (client 22): x/z in metres at body offsets 15/23 (see runOverDriver in gamesubs.js)
-    const f = (o) => Buffer.from(msg.subarray(29 + o, 33 + o).map((x) => x ^ 0xc3)).readFloatLE(0);
-    sender.vframe = { x: f(15), z: f(23), t: Date.now() };
-  }
-  if (msg[14] === 0x31) {
-    const s = frameStruct(msg); // last known position, for gamesubs.js's knife range check
-    recordFrame(s);
-    if (s) {
-      sender.pos = { x: s.readFloatLE(28), h: s.readFloatLE(32), z: s.readFloatLE(36), t: Date.now() };
-      checkMovement(sender, sender.pos);
+  if ((msg[14] === 0x31 || msg[14] === 0x32) && isNewFrame(sender, msg)) {
+    if (msg[14] === 0x32 && msg.length >= 29 + 27) {
+      // vehicle frame (client 22): x/z in metres at body offsets 15/23 (see runOverDriver in gamesubs.js)
+      const f = (o) => xorBuffer(msg.subarray(29 + o, 33 + o), 0xc3).readFloatLE(0);
+      sender.vframe = { x: f(15), z: f(23), t: Date.now() };
+    }
+    if (msg[14] === 0x31) {
+      const s = frameStruct(msg); // last known position, for gamesubs.js's knife range check
+      recordFrame(s);
+      if (s) {
+        sender.pos = { x: s.readFloatLE(28), h: s.readFloatLE(32), z: s.readFloatLE(36), t: Date.now() };
+        checkMovement(sender, sender.pos);
+      }
     }
   }
 
   const room = getChannel(sender.channel).rooms.get(roomId);
-  if (!room || room.state !== 2) return countRelay(sessionId, targetId, 'drop:not-playing'); // Playing
+  if (!room || room.state !== 2) return dropFrame(sender, sessionId, targetId, 'not-playing', via); // Playing
 
-  if (!target.udpEndpoint) return countRelay(sessionId, targetId, 'drop:no-udp-endpoint');
+  if (!target.udpEndpoint) return dropFrame(sender, sessionId, targetId, 'no-udp-endpoint', via);
   // Send from the server socket the TARGET handshook on (5350 for the real client): it only ever talked to that
   // address, and the packet is relayed from whichever port the *sender* used (5351 for the bot) otherwise.
   (target.udpKeepaliveSocket || socket).send(msg, target.udpEndpoint.port, target.udpEndpoint.address);
   netCount(target, 'out', msg.length);
-  countRelay(sessionId, targetId, `sent->${target.udpEndpoint.address}:${target.udpEndpoint.port} via ${via}`);
+  if (DEBUG) countRelay(sessionId, targetId, `sent->${target.udpEndpoint.address}:${target.udpEndpoint.port} via ${via}`);
+}
+
+// The client sends one copy of each movement frame per opponent, byte for byte the same body, back to back. Decode,
+// record and check it once, not once per opponent. A player standing still also repeats the same body, but ~110 ms
+// later: only a same body within DUP_MS of the last one is a copy. Also tracks the gap between real frames for [net]:
+// a hole here means the frames reached the server late, not that they got lost on the way to the opponent.
+const DUP_MS = 30;
+const STALL_MS = 250; // over 2 missed frames at the client's ~9 frames/s
+const DEAD_MS = 3000; // longer gaps are death/respawn or menus, not the network
+function isNewFrame(u, msg) {
+  const now = Date.now();
+  const body = msg.subarray(29);
+  const last = u.lastFrame;
+  if (last && now - last.t < DUP_MS && last.body.equals(body)) return false;
+  if (last && last.sub === 0x31 && msg[14] === 0x31) { // vehicle frames (0x32) come every ~0.5 s by design
+    const gap = now - last.t;
+    const n = net(u);
+    if (gap < DEAD_MS) {
+      n.gapMax = Math.max(n.gapMax, gap);
+      if (gap > STALL_MS) n.stalls++;
+    }
+  }
+  net(u).frames++;
+  u.lastFrame = { t: now, sub: msg[14], body };
+  return true;
+}
+
+function dropFrame(sender, from, to, reason, via) {
+  if (sender) {
+    const d = net(sender).drops;
+    d[reason] = (d[reason] || 0) + 1;
+  }
+  if (DEBUG) countRelay(from, to, `drop:${reason} via ${via}`);
 }
 
 // Per sender->target counters, printed every 5s: tells at a glance whether a peer's packets are
@@ -184,11 +222,6 @@ function handleTunnel(socket, msg, rinfo) {
 const relayStats = new Map();
 let relayTimer = null;
 function countRelay(from, to, what) {
-  if (what.startsWith('drop:')) {
-    const u = users.get(from);
-    if (u) netCount(u, 'drop', 0);
-  }
-  if (!DEBUG) return;
   const key = `${from}->${to} ${what}`;
   relayStats.set(key, (relayStats.get(key) || 0) + 1);
   if (relayTimer) return;
@@ -201,9 +234,12 @@ function countRelay(from, to, what) {
 // Always-on network monitor: every 30 s, one [net] line per player in a match - TCP ping (last/max), UDP frames
 // relayed through us (in from them, out to them, per second), bytes/s and drops. Cheap counters, no per-packet log.
 // Few or zero relayed frames in a running match = the clients talk to each other directly (P2P), not via the server.
+// frames/s = distinct movement frames (in counts one copy per opponent); gap = longest hole between two of them as seen
+// by the server, stalls = holes over STALL_MS; unknown = tunnel sub-commands we do not relay.
 const NET_MS = 30000;
+const net = (u) => u.net || (u.net = { in: 0, out: 0, inB: 0, outB: 0, frames: 0, gapMax: 0, stalls: 0, unknown: 0, drops: {} });
 function netCount(u, kind, bytes) {
-  const n = u.net || (u.net = { in: 0, out: 0, drop: 0, inB: 0, outB: 0 });
+  const n = net(u);
   n[kind]++;
   if (kind === 'in') n.inB += bytes;
   if (kind === 'out') n.outB += bytes;
@@ -216,8 +252,11 @@ function netReport() {
     const room = u.roomId != null && getChannel(u.channel).rooms.get(u.roomId);
     if (!room || room.state !== 2) continue;
     const r = (x) => (x / s).toFixed(1);
+    const drops = Object.entries(n?.drops || {});
+    const dropTotal = drops.reduce((a, [, c]) => a + c, 0);
     console.log(`[net] room ${u.roomId} ${u.displayname}: ping ${u.rttLast ?? '?'}ms (max ${u.rttMax ?? '?'}) udp in ${r(n?.in || 0)}/s out ${r(n?.out || 0)}/s ` +
-      `${r((n?.inB || 0) / 1024)}/${r((n?.outB || 0) / 1024)} KB/s drop ${n?.drop || 0}`);
+      `${r((n?.inB || 0) / 1024)}/${r((n?.outB || 0) / 1024)} KB/s frames ${r(n?.frames || 0)}/s gap max ${n?.gapMax || 0}ms stalls ${n?.stalls || 0} ` +
+      `drop ${dropTotal}${drops.length ? ` (${drops.map(([k, c]) => `${k} ${c}`).join(', ')})` : ''}${n?.unknown ? ` unknown ${n.unknown}` : ''}`);
     u.rttMax = 0;
   }
 }
@@ -234,6 +273,17 @@ function handleUdpPacket(socket, msg, rinfo, port) {
   }
 }
 
+// A tunnel sub-command we do not relay never reaches the opponent: counted per player for [net], first sample of each
+// logged once, so a client action that uses one (roll, jump, ...) shows up instead of vanishing silently.
+const unknownSeen = new Set();
+function unknownSub(msg, rinfo, port) {
+  const u = msg.length >= 6 && users.get(msg.readUInt16BE(4));
+  if (u && u.udpEndpoint?.address === rinfo.address) net(u).unknown++;
+  if (unknownSeen.has(msg[14])) return;
+  unknownSeen.add(msg[14]);
+  console.log(`UDP:${port} unrelayed tunnel sub=0x${msg[14].toString(16)} len=${msg.length} from ${rinfo.address}:${rinfo.port} hex=${msg.subarray(0, 64).toString('hex')}`);
+}
+
 function dispatch(socket, msg, rinfo, port) {
   const type = msg.readUInt16BE(0);
 
@@ -241,7 +291,7 @@ function dispatch(socket, msg, rinfo, port) {
   if (type === PING) {
     if (msg[14] === 0x21) return handlePingHandshake(socket, msg, rinfo);
     if (TUNNEL_SUBCOMMANDS.has(msg[14])) return handleTunnel(socket, msg, rinfo);
-    return;
+    return unknownSub(msg, rinfo, port);
   }
 
   console.log(`UDP:${port} unhandled type=0x${type.toString(16)} from ${rinfo.address}:${rinfo.port}`);

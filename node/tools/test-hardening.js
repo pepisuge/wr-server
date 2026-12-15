@@ -46,7 +46,13 @@ for (const msg of [Buffer.alloc(0), Buffer.from([1]), Buffer.alloc(15, 0x10), Bu
   assert.deepStrictEqual(sent, [], 'frames as another player dropped');
   assert.strictEqual(a.pos, undefined, 'spoofed frame does not move the position');
   // [net] monitor: 3 frames in from a (1 relayed, 2 dropped), 1 out to b; the report line resets the counters
-  assert.deepStrictEqual([a.net.in, a.net.drop, b.net.out, b.net.outB], [3, 2, 1, 126]);
+  assert.deepStrictEqual([a.net.in, a.net.drops, b.net.out, b.net.outB], [3, { 'wrong-source': 2 }, 1, 126]);
+  // the copy of the same frame for another opponent is relayed but decoded/counted once; an unknown sub is counted
+  handleUdpPacket(sock, frame(201, 202), { address: '10.0.0.1', port: 4000 }, 5350);
+  const unk = frame(201, 202);
+  unk[14] = 0x33;
+  handleUdpPacket(sock, unk, { address: '10.0.0.1', port: 4000 }, 5350);
+  assert.deepStrictEqual([a.net.frames, b.net.out, a.net.unknown], [1, 2, 1]);
   a.displayname = 'A';
   b.displayname = 'B';
   a.rttLast = 42;
@@ -55,7 +61,7 @@ for (const msg of [Buffer.alloc(0), Buffer.from([1]), Buffer.alloc(15, 0x10), Bu
   console.log = (line) => logged.push(line);
   require('../game/udp-handlers').netReport();
   console.log = log;
-  assert.ok(logged.some((l) => l.startsWith('[net] room 7 A: ping 42ms') && l.includes('drop 2')), logged.join('\n'));
+  assert.ok(logged.some((l) => l.startsWith('[net] room 7 A: ping 42ms') && l.includes('drop 2 (wrong-source 2) unknown 1')), logged.join('\n'));
   assert.strictEqual(a.net, null);
   u2.delete(201);
   u2.delete(202);
