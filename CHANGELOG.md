@@ -5,6 +5,8 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- New `sql/22-anticheat-reviews.sql` first (anticheat strikes are not stored without it). Anticheat: 3 strikes within a minute no longer kick the player. They are flagged for review instead, without being told, and the session's strikes go to the new `anticheat_reviews` table. GMs get a whisper and judge with `/reviews`, `/review <id>` and `/reviewed <id>`, then ban as usual. Hits are still checked at once.
+- Kills, deaths, headshots and destroyed vehicles are written once per player at the end of the match (with its XP and money) instead of up to 3 queries per kill. Leaving, disconnecting and a clean stop still save them; a crash loses the stats of the running match.
 - GM command `/setgm <player|id> <0|1>`: grants or removes GM at once. Only the account ids in the new `WR_GM_OWNERS` env var may use it (unset = nobody, as before).
 - Game log: every 30 s during a match, one `[net]` line per player: TCP ping (last and max), UDP frames relayed in/out per second, KB/s and dropped frames. Few or no relayed frames means the clients are talking peer-to-peer. The UDP relay no longer makes a syscall per frame outside debug, and decodes each frame once.
 - `[net]` line, more detail for "the opponent appeared late" reports: distinct movement frames per second, the longest gap between two of them as the server saw it (`gap max`), gaps over 250 ms (`stalls`), drops by reason and UDP sub-commands the relay does not forward (`unknown`, first sample logged once). The copy of a frame the client sends for each opponent is now decoded and checked once instead of once per opponent (~6x less CPU per frame).

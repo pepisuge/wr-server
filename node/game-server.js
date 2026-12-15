@@ -19,6 +19,7 @@ const { loadCoupons } = require('./game/coupon');
 const { loadMaps } = require('./game/maps');
 const { loadVehicles } = require('./game/vehicles');
 const { setAuthDb } = require('./game/gm');
+const { setDb: setAnticheatDb } = require('./game/anticheat');
 const { setAuthDb: setShopAuthDb } = require('./game/shop');
 const { setAuthDb: setReferralAuthDb } = require('./game/referral');
 const { startWeb } = require('./game/web');
@@ -28,7 +29,7 @@ function logPacket(label, pkt) {
 }
 
 // Highest sql/ patch this code needs (sql/12 records them in wres2.schema_version). Bump with every new patch.
-const SCHEMA_VERSION = 21;
+const SCHEMA_VERSION = 22;
 async function checkSchema(db) {
   const [rows] = await db.query('SELECT MAX(version) AS v FROM schema_version').catch(() => [[{ v: null }]]);
   const v = rows[0].v;
@@ -55,6 +56,7 @@ async function main() {
   setClanAuthDb(authDb);
   setShopAuthDb(authDb); // shop.js's CB01 rename also touches masterserver.users.displayname
   setReferralAuthDb(authDb); // registration / last-login IPs
+  setAnticheatDb(db); // review queue (sql/22)
   await loadGameConfig(db);
   await loadClans(db);
   await loadItems(db);

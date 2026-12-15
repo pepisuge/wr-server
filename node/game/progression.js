@@ -138,6 +138,13 @@ function boosterBonus(inventory) {
 // (see gamesubs.js's PlayerDamage). Persists xp+money to DB (the reference
 // only persists money from this path - persisting xp too is a deliberate
 // fix, otherwise levels would never survive a restart).
+// Kill/death/headshot/vehicle counts of the match, kept in memory and written with its xp/money: one UPDATE per player
+// per match instead of up to 3 per kill. A leave, a disconnect and a clean stop all pass here; a crash loses the match.
+function addStats(user, delta) {
+  const s = user.matchStats || (user.matchStats = { kills: 0, deaths: 0, headshots: 0, vehicles: 0 });
+  for (const k in delta) s[k] += delta[k];
+}
+
 function applyMatchEnd(db, user, points = 0, room = null) {
   const [xpBonus, dinarBonus] = boosterBonus(user.inventory);
   // Supermaster room (Player.cs): +5% XP for everyone, +10% dinar for its master if they own CC02.
@@ -164,9 +171,13 @@ function applyMatchEnd(db, user, points = 0, room = null) {
 
   // Relative, not absolute: absolute writes issued in sequence can land out of order and overwrite a newer balance.
   const moneyGained = moneyEarned + (levelUp ? levelUp.bonusMoney : 0);
-  db.query('UPDATE user_details SET xp = xp + ?, money = money + ? WHERE id = ?', [xpEarned, moneyGained, user.id]).catch((err) =>
-    console.error('applyMatchEnd: failed to persist xp/money:', err.message)
-  );
+  const s = user.matchStats || { kills: 0, deaths: 0, headshots: 0, vehicles: 0 };
+  user.matchStats = null;
+  db.query(
+    'UPDATE user_details SET xp = xp + ?, money = money + ?, kills = GREATEST(0, CAST(kills AS SIGNED) + ?), deaths = deaths + ?, ' +
+      'headshots = headshots + ?, vehicles_destroyed = vehicles_destroyed + ? WHERE id = ?',
+    [xpEarned, moneyGained, s.kills, s.deaths, s.headshots, s.vehicles, user.id]
+  ).catch((err) => console.error('applyMatchEnd: failed to persist xp/money/stats:', err.message));
 
   return { xpEarned, moneyEarned, levelUp };
 }
@@ -183,4 +194,5 @@ module.exports = {
   effectivePremium,
   checkPremiumExpiry,
   applyMatchEnd,
+  addStats,
 };

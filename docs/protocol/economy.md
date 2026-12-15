@@ -112,6 +112,7 @@ Ported from ToXiiC Core:
 | `/setlevel`, `/addmoney`, `/setpremium <player\|id> <tier 0-4> <days>` | progression (`days=0` = no practical expiry) |
 | `/warn` | new: a whisper to the target |
 | `/strikes <player>` | new: the player's last anticheat strikes this session (kind, detail, age); online GMs also get every strike as a whisper when it happens |
+| `/reviews`, `/review <id>`, `/reviewed <id>` | new: anticheat review queue (`anticheat_reviews`, `sql/22`). 3 strikes within a minute no longer kick: the player is flagged, silently, and the session's strikes are stored for a GM to judge. `/reviews` lists the open ones, `/review` shows one (strike counts, last 10), `/reviewed` closes it after the GM has banned or cleared the player |
 
 Removed: `/map` and `/maps` (changed the map only server-side; the room master's own map selector works), `/spawnfields` and `/spawncycle` (spawn-point investigation tools, finished: see [match](match.md)).
 

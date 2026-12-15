@@ -278,6 +278,31 @@ function cmdStrikes(socket, db, args) {
   ]);
 }
 
+// Anticheat review queue (sql/22, anticheat.js): flagged players' strikes, judged by a GM who then bans or closes.
+const ago = (sec) => { const m = Math.round((Date.now() / 1000 - sec) / 60); return m < 120 ? `${m}min` : `${Math.round(m / 60)}h`; };
+const kindCounts = (strikes) => Object.entries(strikes.reduce((c, x) => ((c[x.kind] = (c[x.kind] || 0) + 1), c), {})).map(([k, n]) => `${k} ${n}`).join(', ');
+
+async function cmdReviews(socket, db) {
+  const [rows] = await db.query('SELECT id, user_id, displayname, opened, strikes FROM anticheat_reviews WHERE closed = 0 ORDER BY opened LIMIT 10');
+  if (!rows.length) return reply(socket, 'No open anticheat reviews.');
+  replyLines(socket, rows.map((r) => `#${r.id} ${r.displayname}(${r.user_id}) ${ago(r.opened)}: ${kindCounts(JSON.parse(r.strikes))}`.slice(0, MAX_CHAT_LINE)));
+}
+
+async function cmdReview(socket, db, args) {
+  const [[r]] = await db.query('SELECT id, user_id, displayname, opened, strikes, closed FROM anticheat_reviews WHERE id = ?', [Number(args[0]) || 0]);
+  if (!r) return reply(socket, 'Usage: /review <id> (ids from /reviews)');
+  const strikes = JSON.parse(r.strikes);
+  replyLines(socket, [
+    `#${r.id} ${r.displayname}(${r.user_id})${r.closed ? ' closed' : ''}: ${strikes.length} strikes`.slice(0, MAX_CHAT_LINE),
+    ...strikes.slice(-10).map((h) => `${ago(h.t / 1000)} ${h.kind}: ${h.detail}`.slice(0, MAX_CHAT_LINE)),
+  ]);
+}
+
+async function cmdReviewed(socket, db, args) {
+  const [result] = await db.query('UPDATE anticheat_reviews SET closed = 1 WHERE id = ?', [Number(args[0]) || 0]);
+  reply(socket, result.affectedRows ? `Review #${args[0]} closed.` : 'Usage: /reviewed <id>');
+}
+
 // /giveitem, /giveroom: the same grant as a shop purchase (shop.js grantItem), then the purchase reply
 // (full item list) so the client shows the item at once, no reconnect.
 async function cmdGiveItem(socket, db, args) {
@@ -491,6 +516,7 @@ const HELP_COMMANDS = [
   '/online',
   '/warn <player> <msg>',
   '/strikes <player>',
+  '/reviews, /review <id>, /reviewed <id>',
   '/tempban <player> <hours> [reason]',
   '/setgm <player|id> <0|1> (owner)',
   '/gmhelp',
@@ -581,6 +607,9 @@ const COMMANDS = {
   online: cmdWho,
   warn: cmdWarn,
   strikes: cmdStrikes,
+  reviews: cmdReviews,
+  review: cmdReview,
+  reviewed: cmdReviewed,
   tempban: cmdTempBan,
   setgm: cmdSetGm,
   gmhelp: cmdHelp,
