@@ -70,6 +70,7 @@ Protocol reference: [`docs/protocol`](docs/protocol/index.md), also published at
 | `WR_PATCH_URL` | patch base URL sent to the launcher (default `http://<auth address>/wr/`); the server only answers the patch check, serving the files there (`version.txt`, patch zips) is up to you, with any static HTTP server |
 | `WR_PATCH_VERSIONS` | version.cfg values echoed to the launcher, `Format,Launcher,Updater,Client,Sub,Option` (default `0,10,15,22,0,0` = client 22) |
 | `WR_SERVER_TYPE` | server type sent in the list (client 22 test: 65..70) |
+| `WR_RUNTIME` | Docker only: `node` (default) or `bun` to run both servers on Bun with the same code (about half the CPU per relayed UDP frame in our bench); CI tests both |
 | `WR_MAX_CONN_PER_IP` | open connections allowed per client IP (default 10); raise it behind Docker Desktop or a proxy, where every client shares one IP |
 | `WR_WEB_PORT` | website port inside the game server (default 8080, `0` = off); put an HTTPS reverse proxy in front of it on the internet |
 | `WR_TRUST_PROXY` | `1` behind that reverse proxy: client IP from the last `X-Forwarded-For` entry (rate limits, referrals), `Secure` cookie on HTTPS; publish the web port on 127.0.0.1 only then |
