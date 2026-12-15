@@ -11,6 +11,7 @@ const { getItem, codeById, DEFAULT_ITEMS } = require('./items');
 const { ownsItem } = require('./inventory');
 const { markSpawn, fallDamaged, strike, isTainted } = require('./anticheat');
 const { record } = require('./record');
+const { addStats } = require('./progression');
 const { handleVoteKick, VOTE_KICK } = require('./votekick');
 const V = require('./vehicles');
 
@@ -491,9 +492,7 @@ function killPlayer(room, player, u, victim, db, headshot, friendlyFire) {
     player.deaths += 1;
     u.kills = Math.max(0, u.kills - 1);
     u.deaths += 1;
-    db.query('UPDATE user_details SET deaths = deaths + 1, kills = GREATEST(0, CAST(kills AS SIGNED) - 1) WHERE id = ?', [
-      player.userId,
-    ]).catch((err) => console.error('PlayerDamage: failed to persist friendly-fire penalty:', err.message));
+    addStats(u, { kills: -1, deaths: 1 });
     return;
   }
 
@@ -505,19 +504,12 @@ function killPlayer(room, player, u, victim, db, headshot, friendlyFire) {
   // reads this, not `player.kills`/`player.deaths`) doesn't sit at 0 until
   // the next login re-reads the DB.
   const victimUser = users.get(victim.sessionId);
-  if (victimUser) victimUser.deaths += 1;
-  u.kills += 1;
-  db.query('UPDATE user_details SET deaths = deaths + 1 WHERE id = ?', [victim.userId]).catch((err) =>
-    console.error('PlayerDamage: failed to persist death:', err.message)
-  );
-  db.query('UPDATE user_details SET kills = kills + 1 WHERE id = ?', [player.userId]).catch((err) =>
-    console.error('PlayerDamage: failed to persist kill:', err.message)
-  );
-  if (headshot) {
-    db.query('UPDATE user_details SET headshots = headshots + 1 WHERE id = ?', [player.userId]).catch((err) =>
-      console.error('PlayerDamage: failed to persist headshot:', err.message)
-    );
+  if (victimUser) {
+    victimUser.deaths += 1;
+    addStats(victimUser, { deaths: 1 });
   }
+  u.kills += 1;
+  addStats(u, { kills: 1, headshots: headshot ? 1 : 0 });
   // A kill drains the victim's team tickets, in every mode: ToXiiC's OnDie() does, and EndGame sends them for FFA too.
   room.tickets[victim.team] -= 1;
 
@@ -599,9 +591,7 @@ function suicideDeath(player, u, db) {
   player.alive = false;
   player.deaths += 1;
   u.deaths += 1;
-  db.query('UPDATE user_details SET deaths = deaths + 1 WHERE id = ?', [player.userId]).catch((err) =>
-    console.error('Suicide: failed to persist death:', err.message)
-  );
+  addStats(u, { deaths: 1 });
 }
 
 // Bleeding, ported from ToXiiC Room.cs's room thread (neither client 22 nor Chapter-1 does it, live): every 10 s an alive
@@ -1034,11 +1024,7 @@ function handleObjectDamage(room, player, payload, u, db) {
     death[13] = hp;
     broadcastPacket(sockets, XOR.external, GAME_PACKET, [1, player.slot, room.id, 2, SUB.PLAYER_DEATH, ...death]);
   }
-  if (team !== player.team) {
-    db.query('UPDATE user_details SET vehicles_destroyed = vehicles_destroyed + 1 WHERE id = ?', [player.userId]).catch((err) =>
-      console.error('ObjectDamage: failed to persist vehicles_destroyed:', err.message)
-    );
-  }
+  if (team !== player.team) addStats(u, { vehicles: 1 });
   explodeVehicle(room, v, player.slot);
   return null;
 }

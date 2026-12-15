@@ -10,7 +10,8 @@ const MAX_RISE = 350; // height gained within the window (recorded jumps, stairs
 const MIN_SAMPLE_MS = 50; // the same frame reaches the server once per room peer: ignore copies
 const SPAWN_GRACE_MS = 3000; // respawns legitimately jump across the map
 const STRIKE_WINDOW_MS = 60000;
-const STRIKES_TO_KICK = 3;
+const STRIKES_TO_REVIEW = 3;
+const HISTORY_MAX = 50; // strikes kept per session for /strikes and the review row
 const STRIKE_COOLDOWN_MS = 3000; // one strike per kind per 3 s, so one burst isn't three strikes
 const CQC = 1;
 
@@ -124,6 +125,12 @@ function checkMovement(u, pos, onStrike = strike) {
 const TAINTING = new Set(['teleport', 'superjump']);
 const isTainted = (u) => !!u.ac?.tainted;
 
+// Strikes never kick: a player with STRIKES_TO_REVIEW within a minute is flagged, and their strikes go to the
+// anticheat_reviews table (sql/22) for a GM to judge and ban later (/reviews). The player is not told: a cheater who
+// sees each detection can tune the cheat until it passes. Hits are still validated at once (gamesubs.js rejectHit).
+let db = null;
+const setDb = (pool) => (db = pool);
+
 function strike(u, kind, detail) {
   const s = state(u);
   const now = Date.now();
@@ -132,20 +139,28 @@ function strike(u, kind, detail) {
   s.lastStrike[kind] = now;
   s.strikes = s.strikes.filter((t) => now - t < STRIKE_WINDOW_MS);
   s.strikes.push(now);
-  console.warn(`anticheat: ${u.displayname} (${u.id}) ${kind}: ${detail} [${s.strikes.length}/${STRIKES_TO_KICK}]`);
-  s.history = [...(s.history || []), { t: now, kind, detail }].slice(-10); // for the GM command /strikes
-  const chat = require('./chat');
-  chat.sendSystemWhisper(u.socket, `Anticheat: ${kind} detected (${s.strikes.length}/${STRIKES_TO_KICK}).`);
+  console.warn(`anticheat: ${u.displayname} (${u.id}) ${kind}: ${detail} [${s.strikes.length}/${STRIKES_TO_REVIEW}]`);
+  s.history = [...(s.history || []), { t: now, kind, detail }].slice(-HISTORY_MAX); // /strikes and the review row
+  const flagged = !s.reviewOpened && s.strikes.length >= STRIKES_TO_REVIEW;
+  if (flagged) s.reviewOpened = Math.floor(now / 1000);
+  if (s.reviewOpened) saveReview(u, s);
   // Online GMs see it as it happens (chat lines are ~50 chars, keep it short).
+  const chat = require('./chat');
   const { users } = require('./state');
+  const line = flagged ? `AC ${u.displayname}: flagged for review (/reviews)` : `AC ${u.displayname}: ${kind} ${s.strikes.length}/${STRIKES_TO_REVIEW}`;
   for (const gm of users.values()) {
-    if (gm.isGm && gm !== u) chat.sendSystemWhisper(gm.socket, `AC ${u.displayname}: ${kind} ${s.strikes.length}/${STRIKES_TO_KICK}`);
-  }
-  if (s.strikes.length >= STRIKES_TO_KICK) {
-    console.warn(`anticheat: ${u.displayname} (${u.id}) disconnected`);
-    u.socket.destroy();
+    if (gm.isGm && gm !== u) chat.sendSystemWhisper(gm.socket, line);
   }
   return kind;
 }
 
-module.exports = { checkMovement, checkClock, markSpawn, fallDamaged, strike, isTainted, MAX_SPEED, TELEPORT };
+// The whole session history each time: an upsert keyed by (player, opened) needs no row id, so no write waits on another.
+function saveReview(u, s) {
+  if (!db) return;
+  db.query(
+    'INSERT INTO anticheat_reviews (user_id, displayname, opened, strikes) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE strikes = VALUES(strikes)',
+    [u.id, u.displayname, s.reviewOpened, JSON.stringify(s.history)]
+  ).catch((err) => console.error('anticheat: failed to save review:', err.message));
+}
+
+module.exports = { checkMovement, checkClock, markSpawn, fallDamaged, strike, isTainted, setDb, MAX_SPEED, TELEPORT };

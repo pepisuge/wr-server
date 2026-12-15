@@ -261,6 +261,16 @@ function testBoosters() {
   const sm = (sessionId, codes) => applyMatchEnd(noDb, { sessionId, xp: 0, money: 0, premium: 0, inventory: own(codes) }, 100, room);
   assert.deepStrictEqual([sm(1, ['CC02']).xpEarned, sm(1, ['CC02']).moneyEarned], [440, 380]);
   assert.deepStrictEqual([sm(2, ['CC02']).xpEarned, sm(2, ['CC02']).moneyEarned], [440, 350]);
+  // Kill/death stats of the match ride on the same match-end UPDATE, then reset
+  const { addStats } = require('../game/progression');
+  const params = [];
+  const u = { id: 9, xp: 0, money: 0, premium: 0, inventory: own([]) };
+  addStats(u, { kills: 1, headshots: 1 });
+  addStats(u, { kills: -1, deaths: 1 }); // friendly fire
+  addStats(u, { vehicles: 1 });
+  applyMatchEnd({ query: async (sql, p) => (params.push(p), [{}]) }, u, 0);
+  assert.deepStrictEqual(params.map((p) => p.slice(2)), [[0, 1, 1, 1, 9]]);
+  assert.strictEqual(u.matchStats, null);
   console.log('OK: boosters');
 }
 

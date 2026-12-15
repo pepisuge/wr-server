@@ -628,6 +628,22 @@ const { users } = require('../game/state');
     strike(cheat, 'speed', 'client clock 2.00x');
     assert.strictEqual(cheat.ac.history[0].kind, 'speed');
     assert.ok(seen.some(([to, text]) => to === 'Boss' && text.includes('AC Cheat: speed')), 'GM alerted');
+    // the 3rd strike in a minute opens a review (one row per session, rewritten) instead of a kick; the player is not told
+    const { setDb } = require('../game/anticheat');
+    const saved = [];
+    setDb({ query: async (sql, p) => (saved.push(p), [{}]) });
+    let kicked = false;
+    cheat.socket.destroy = () => (kicked = true);
+    strike(cheat, 'teleport', 'test');
+    assert.strictEqual(saved.length, 0, 'no review before the 3rd strike');
+    strike(cheat, 'superjump', 'test');
+    strike(cheat, 'nofall', 'test');
+    assert.ok(!kicked, 'no kick');
+    assert.deepStrictEqual(saved.map((p) => [p[0], JSON.parse(p[3]).length]), [[701, 3], [701, 4]]);
+    assert.strictEqual(saved[0][2], saved[1][2], 'same review row');
+    assert.ok(seen.some(([to, text]) => to === 'Boss' && text.includes('flagged for review')), 'GM told');
+    assert.ok(!seen.some(([to]) => to === 'Cheat'), 'the player is not told');
+    setDb(null);
     users.delete(701);
     users.delete(702);
   }
