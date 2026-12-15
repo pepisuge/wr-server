@@ -1,5 +1,12 @@
 # Run from the repo root:  docker compose -f docker/docker-compose.yml up -d --build
 # Needs docker/.env (copy docker/.env.example) and the upstream dumps: `node node/tools/fetch-upstream-db.js`.
+# Docker keeps container logs forever by default: cap each service at 3 files of 10 MB (`docker compose logs` still works).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   db:
     image: mariadb:10.11
@@ -37,6 +44,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
   auth:
     build:
@@ -61,6 +69,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
   game:
     build:
@@ -93,6 +102,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
 volumes:
   db_data:

@@ -5,6 +5,7 @@ apply the new `sql/` patches it lists before starting the new code (`schema_vers
 
 ## Unreleased
 
+- Docker: container logs are rotated (3 files of 10 MB per service) instead of growing forever. Takes effect when the containers are recreated (`up -d`).
 - New `sql/22-anticheat-reviews.sql` first (anticheat strikes are not stored without it). Anticheat: 3 strikes within a minute no longer kick the player. They are flagged for review instead, without being told, and the session's strikes go to the new `anticheat_reviews` table. GMs get a whisper and judge with `/reviews`, `/review <id>` and `/reviewed <id>`, then ban as usual. Hits are still checked at once.
 - Kills, deaths, headshots and destroyed vehicles are written once per player at the end of the match (with its XP and money) instead of up to 3 queries per kill. Leaving, disconnecting and a clean stop still save them; a crash loses the stats of the running match.
 - GM command `/setgm <player|id> <0|1>`: grants or removes GM at once. Only the account ids in the new `WR_GM_OWNERS` env var may use it (unset = nobody, as before).
