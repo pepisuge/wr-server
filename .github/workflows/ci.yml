@@ -33,14 +33,24 @@ jobs:
           if git ls-files | grep -Ei '\.(exe|dll|rar|zip|7z|dds|tga|bin|pak|dmp|wrf)$|items\.bin|weapondata|\.env$'; then exit 1; fi
 
   docker:
+    # 'docker' (Node) is a required check on main: keep that name; the Bun run reports as docker-bun
+    name: ${{ matrix.runtime == 'node' && 'docker' || 'docker-bun' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [node, bun]
     steps:
       - uses: actions/checkout@v7
       - name: Start the stack
         run: |
           node node/tools/fetch-upstream-db.js
           cp docker/.env.example docker/.env
+          sed -i 's/^WR_RUNTIME=.*/WR_RUNTIME=${{ matrix.runtime }}/' docker/.env
           docker compose -f docker/docker-compose.yml up -d --build --wait --wait-timeout 300
+          for s in game auth; do  # the servers really run on the matrix runtime
+            docker compose -f docker/docker-compose.yml exec -T $s cat /proc/1/cmdline | tr '\0' ' ' | grep -q '^${{ matrix.runtime }} '
+          done
       - name: Schema check
         run: |
           docker compose -f docker/docker-compose.yml exec -T db mariadb -uroot -pchangeme wres2 \
